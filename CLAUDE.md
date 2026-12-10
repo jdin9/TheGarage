@@ -52,8 +52,9 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 ## Cookie cutter rules
 - The walls come from smooth signed distance fields, then marching cubes. This keeps the curves
   smooth (no voxel stepping).
-- The blade follows the outline, and holes get their own cut wall too. The wall is `edge` thick
-  at the bottom and curves up to `wall` over `bevel_h` (exponent `BEVEL_CURVE`).
+- The blade follows the outline, and holes get their own cut wall too. The inner wall stays at
+  `wall` from the cut line. The outer wall bevels in straight to the bottom, so the cutting
+  edge (`edge` thick) sits on the inside. This matches the OpenSCAD reference (heart.stl).
 - The grip sits on top, but only sticks out past the outside outline. It never covers a hole, so
   anything stuck in a hole can be poked out.
 - Each hole gets one straight stabilizer (`stab_w` wide, top `stab_h` of the blade and grip). It

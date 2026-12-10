@@ -35,7 +35,7 @@ RIM_SAMPLE_MM = 1.0       # spacing of candidate stabilizer starts along each ho
 MAX_VOXEL_LAYERS = 1200   # guard against a huge grid
 
 RESOLUTIONS = {"quick": 0.4, "standard": 0.3}
-BEVEL_CURVE = 1.6          # how the bevel bends: above 1 it stays thin near the cutting edge
+BEVEL_CURVE = 1.0          # straight bevel, like the OpenSCAD reference (1 = linear)
 
 
 def _check_options(target_w, wall, edge, blade_h, bevel_h, grip_h, grip_out,
@@ -386,9 +386,10 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
         z = k * res
         if z > total_h:
             break
-        # Blade band: inside the cut lines, closer to them than the wall thickness.
+        # Blade band: the inner wall stays at `wall` from the cut line. The outer wall
+        # bevels in toward the bottom, so the sharp cutting edge is on the inside.
         t = _blade_thickness(min(z, blade_h), edge, wall, bevel_h)
-        band = np.maximum(-d_fill, d_fill - t)
+        band = np.maximum((wall - t) - d_fill, d_fill - wall)
         if z <= blade_h:
             layer = band
         else:
