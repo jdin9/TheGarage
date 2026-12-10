@@ -268,28 +268,100 @@ def _find_fit(free, bh, bw, score):
     return int(ys[k]), int(xs[k])
 
 
-def _place_label_in_border(free, sil, res, label_text, label_px, label_x, logo_y):
-    """Find room for the website in the border, shrinking it until it fits.
-    Returns (label_px, centre_label)."""
-    dist_from_shape = ndimage.distance_transform_edt(~sil)
-    margin = GAP_MM / res
-    base_px = label_px
+ANCHOR_STEP_DEG = 3        # how finely the website's position around the plate is searched
+
+
+def _midline(sil, outer_mask):
+    """Radius of the middle of the border ring, measured from the shape's centre along
+    rays at each angle. Returns (cx, cy, thetas, r_mid) with thetas from -pi to pi."""
+    ys, xs = np.nonzero(sil)
+    cx, cy = xs.mean(), ys.mean()
+    n = sil.shape[0]
+    thetas = np.linspace(-np.pi, np.pi, 1440, endpoint=False)
+    rs = np.arange(0, n * 1.5, 0.5)
+    X = cx + np.outer(np.cos(thetas), rs)
+    Y = cy + np.outer(np.sin(thetas), rs)
+    sil_s = ndimage.map_coordinates(sil.astype(np.float32), [Y, X], order=0, cval=0)
+    out_s = ndimage.map_coordinates(outer_mask.astype(np.float32), [Y, X], order=0, cval=0)
+    idx = np.arange(rs.size)[None, :]
+    last_in = np.where(sil_s > 0.5, idx, -1).max(axis=1)
+    last_out = np.where(out_s > 0.5, idx, -1).max(axis=1)
+    r_in = rs[np.clip(last_in, 0, None)]
+    r_out = rs[np.clip(last_out, 0, None)]
+    return cx, cy, thetas, (r_in + r_out) / 2
+
+
+def _arc_length(thetas, r_mid):
+    """Distance along the midline, starting at thetas[0]. Returns (L, total_length)."""
+    x = r_mid * np.cos(thetas)
+    y = r_mid * np.sin(thetas)
+    seg = np.hypot(np.diff(np.r_[x, x[0]]), np.diff(np.r_[y, y[0]]))
+    L = np.r_[0.0, np.cumsum(seg)[:-1]]
+    return L, float(seg.sum())
+
+
+def _to_xy(s, dv, sgn, L0, Ltot, L, thetas, r_mid, cx, cy):
+    """Map label coordinates to the image. s runs along the ring from the anchor, dv runs
+    across it (positive is toward the text's top)."""
+    Lt = np.mod(L0 - sgn * s, Ltot)
+    L_ext = np.concatenate([L, L + Ltot])
+    th_ext = np.concatenate([thetas, thetas + 2 * np.pi])
+    th = np.interp(Lt, L_ext, th_ext)
+    rm = np.interp(th, thetas, r_mid, period=2 * np.pi)
+    rho = rm - sgn * dv
+    return cx + rho * np.cos(th), cy + rho * np.sin(th)
+
+
+def _curved_label_in_border(free, sil, outer_mask, res, text, start_px):
+    """Find the spot in the border where the website fits best, bent to follow the ring.
+    Shrinks the text until it fits. Returns a boolean mask (or raises PlateError)."""
+    n = sil.shape[0]
+    cx, cy, thetas, r_mid = _midline(sil, outer_mask)
+    L, Ltot = _arc_length(thetas, r_mid)
+    dist_shape = ndimage.distance_transform_edt(~sil)
+    margin = max(1.0, GAP_MM / res)
 
     for scale in SCALES:
-        px = base_px * scale
-        lab_w, lab_h = _text_size(label_text, px)
-        bw = int(math.ceil(lab_w + 2 * margin))
-        bh = int(math.ceil(lab_h + 2 * margin))
+        font = _font(start_px * scale)
+        left, top, right, bottom = font.getbbox(text, anchor="mm")
+        W = int(math.ceil((right - left) + 2 * margin))
+        H = int(math.ceil((bottom - top) + 2 * margin))
+        im = Image.new("L", (W, H), 0)
+        ImageDraw.Draw(im).text((W / 2, H / 2), text, font=font, fill=255, anchor="mm")
+        rows, cols = np.nonzero(np.asarray(im) > 127)
+        s_ink, dv_ink = cols + 0.5 - W / 2, H / 2 - (rows + 0.5)
 
-        spot = _find_fit(free, bh, bw, dist_from_shape)
-        if spot is None:
-            continue
-        y0, x0 = spot
-        centre = (x0 + bw / 2 + label_x / res, y0 + bh / 2 - logo_y / res)
-        return px, centre
+        # Outline of the label box, used to check it fits in the ring.
+        bx = np.concatenate([np.arange(W), np.arange(W), np.zeros(H), np.full(H, W - 1)]).astype(float)
+        by = np.concatenate([np.zeros(W), np.full(W, H - 1), np.arange(H), np.arange(H)]).astype(float)
+        s_box, dv_box = bx + 0.5 - W / 2, H / 2 - (by + 0.5)
+
+        best = None
+        for theta0 in np.arange(-np.pi, np.pi, np.radians(ANCHOR_STEP_DEG)):
+            sgn = 1.0 if np.sin(theta0) >= 0 else -1.0
+            L0 = float(np.interp(theta0, thetas, L, period=2 * np.pi))
+            xb, yb = _to_xy(s_box, dv_box, sgn, L0, Ltot, L, thetas, r_mid, cx, cy)
+            xi, yi = np.rint(xb).astype(int), np.rint(yb).astype(int)
+            if xi.min() < 0 or yi.min() < 0 or xi.max() >= n or yi.max() >= n:
+                continue
+            if not free[yi, xi].all():
+                continue
+            score = float(dist_shape[yi, xi].min())
+            if best is None or score > best[0]:
+                best = (score, sgn, L0)
+
+        if best is not None:
+            _, sgn, L0 = best
+            xs_, ys_ = _to_xy(s_ink, dv_ink, sgn, L0, Ltot, L, thetas, r_mid, cx, cy)
+            xi = np.clip(np.rint(xs_).astype(int), 0, n - 1)
+            yi = np.clip(np.rint(ys_).astype(int), 0, n - 1)
+            mask = np.zeros((n, n), dtype=bool)
+            mask[yi, xi] = True
+            mask = ndimage.binary_closing(mask, iterations=1)
+            return mask & free
 
     raise PlateError("There isn't room in the border for the website. "
-                     "Try a bigger plate size or a shorter website name.")
+                     "Try a bigger plate size, a wider border, or a shorter website name.")
 
 
 # ---- the plate ---------------------------------------------------------------
@@ -344,15 +416,17 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
     logo_depth = np.zeros((n, n), dtype=np.float32)
     label_depth = np.zeros((n, n), dtype=np.float32)
     placement = "center"
+    border_label = None
 
     if logo_on or show_label:
         if has_design:
             # A design (stamp holes) means no logo. The website goes in the border.
             free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
             start_mm = min(MAX_BORDER_LABEL_MM, border * BORDER_TEXT_FRACTION)
-            label_px, centre_label = _place_label_in_border(
-                free, sil, res, text_string, start_mm / res,
-                label_x, logo_y) if show_label else (None, None)
+            border_label = (_curved_label_in_border(free, sil, outer_mask, res,
+                                                    text_string, start_mm / res)
+                            if show_label else None)
+            label_px, centre_label = None, None
             num_px = None
             centre_num = None
             placement = "border"
@@ -372,7 +446,8 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
             logo_depth[num] = logo_number_depth
             logo_depth = np.maximum(logo_depth, np.where(word, logo_word_depth, 0.0))
         if show_label:
-            label = _text_mask(n, text_string, centre_label, label_px)
+            label = (border_label if placement == "border"
+                     else _text_mask(n, text_string, centre_label, label_px))
             label_depth[label] = text_depth
 
     if logo_on and logo_preview:
