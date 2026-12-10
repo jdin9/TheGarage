@@ -240,7 +240,8 @@ def heightmap_to_triangles(Hq, res):
 
 MIN_STAMP_AREA_MM2 = 1.0   # holes smaller than this are ignored when deciding there is a design
 GAP_MM = 0.5               # space kept around the logo block
-SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4)   # logo sizes tried, largest first
+SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.25, 0.2)   # sizes tried, largest first
+BORDER_LABEL_MM = 14.0     # website text height to try first in the border
 
 
 def _text_size(text, px):
@@ -345,7 +346,7 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
             # A design (stamp holes) means no logo. The website goes in the border.
             free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
             label_px, centre_label = _place_label_in_border(
-                free, sil, res, text_string, logo_scale * REFERENCE_OUTER / res * label_size_ratio,
+                free, sil, res, text_string, BORDER_LABEL_MM / res,
                 label_x, logo_y) if show_label else (None, None)
             num_px = None
             centre_num = None
