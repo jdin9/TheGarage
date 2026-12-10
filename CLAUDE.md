@@ -6,13 +6,20 @@ PNG design, picks options in the browser, previews the roller in 3D, and downloa
 print. The roller is 40 mm across, with a hollow core. The design wraps once around it.
 
 ## Layout
-- `app.py`: Flask server. `GET /` serves the page, `POST /api/render` builds the STL.
+- `app.py`: Flask server. `GET /` is the home page. `POST /api/render` builds a roller STL,
+  `POST /api/plate` builds a plate press STL.
 - `roller/svg_to_roller.py`: the original command-line script, copied unchanged. The
   geometry lives here (rasterizing, relief, mesh, STL writing).
-- `roller/service.py`: `build_stl(...)` runs the same pipeline with keyword arguments, and
-  `output_name(...)` builds the download filename. Edit this when you add options.
-- `static/index.html`, `static/app.js`, `static/style.css`: the page, the three.js preview and
-  the form.
+- `roller/service.py`: `build_stl(...)` runs the roller pipeline with keyword arguments, and
+  `output_name(...)` builds the download filename. Edit this when you add roller options.
+- `plate/press.py`: the plate press builder, a Python port of the OpenSCAD PlatePress file.
+  It builds a height map and turns it into a closed mesh (no OpenSCAD needed).
+- `static/index.html`: home page with a card for each tool. Cards for cookie cutter and
+  stamps are placeholders.
+- `static/roller.html` + `roller.js`: the texture roller page.
+- `static/plate.html` + `plate.js`: the plate press page.
+- `static/viewer.js`: shared three.js STL preview used by both pages.
+- `static/style.css`: shared styles.
 
 ## Options (must stay in sync across service.py, app.py and index.html)
 - `size`: test (25.4 mm), small (50.8 mm), large (150 mm). The roller length.
@@ -21,6 +28,17 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 - `mode`: raised (design sticks out of a flat roller) or cut (design is carved in).
 - `quality`: draft (360 around, 2/mm), standard (720, 3/mm), fine (1080, 4/mm).
 - `relief`, `edge`, `core_wall`, `diameter`, `margin`, `mirror`.
+
+## Plate press rules
+- Plate sizes are square outer footprints: XL 300, L 240, M 200, S 160 mm. Border widths:
+  30, 25, 20, 15 mm. The plate follows the shape's outline, so it is not a square.
+- The design's outline is the pad. Its holes are raised as a stamp (`stamp_height` above the
+  floor). The border ring is separated from the pad by `clearance`.
+- The logo ("4" and "POTTERY") is centred on the shape's balance point and cut into the top.
+  The label is cut below it. The font is the system bold font if found, otherwise Pillow's
+  default, so it won't match OpenSCAD's Liberation Sans exactly.
+- Resolution is in mm per pixel (0.2 quick, 0.1 standard, 0.05 fine). Heights are stored as
+  thousandths of a mm, and the mesh volume matches the height map exactly (checked).
 
 ## Design rules that matter
 - Crop keeps the design at full scale on a 150 mm page. Stretch fits the whole design to the
@@ -44,5 +62,8 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   Either host the Flask app on a server that doesn't have that limit, or change the app to
   store results in object storage and return a link.
 - The three.js preview loads from a CDN, so it needs internet access.
-- Tested by the user locally: PNG and SVG uploads both work.
-- Not yet confirmed: whether the 3D preview renders in the browser.
+- Tested by the user locally: PNG and SVG uploads both work, and the 3D preview renders.
+- Plate press: tested here with PNG only (the SVG path uses the same loader as the roller).
+  Not yet tested by the user.
+- Planned: cookie cutter builder and interlocking letter/number stamp builder (home page
+  placeholders).

@@ -1,0 +1,333 @@
+"""Plate press builder: turns a design into a press plate STL.
+
+This is a Python version of the OpenSCAD PlatePress file. The plate is built as a
+height map on a fine grid, then converted to a closed mesh:
+
+* The design's outline is the pad. Its holes are extruded upward as a stamp.
+* A border ring surrounds the pad, separated by a small clearance gap.
+* The logo ("4" and "POTTERY") and the website label are cut into the top.
+"""
+
+import os
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+from scipy import ndimage
+
+from roller import svg_to_roller as core
+
+# Outer footprint and border width in mm for each plate size.
+SIZES = {"XL": (300.0, 30.0), "L": (240.0, 25.0), "M": (200.0, 20.0), "S": (160.0, 15.0)}
+REFERENCE_OUTER = SIZES["S"][0]          # the logo is always sized to the S plate
+BOLD_FONTS = ("LiberationSans-Bold.ttf", "Arial Bold.ttf", "DejaVuSans-Bold.ttf", "Arial.ttf")
+UNIT = 0.001                             # heights are stored as whole thousandths of a mm
+RESAMPLE_BILINEAR = getattr(Image, "Resampling", Image).BILINEAR
+
+
+class PlateError(ValueError):
+    """Raised when the design or options can't make a plate."""
+
+
+# ---- helpers -----------------------------------------------------------------
+
+def _font(px):
+    size = max(1, int(round(px)))
+    for name in BOLD_FONTS:
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
+
+
+def _dilate(mask, r):
+    """Grow a mask outward by r pixels, with rounded corners."""
+    if r <= 0:
+        return mask.copy()
+    return ndimage.distance_transform_edt(~mask) <= r
+
+
+def _erode(mask, r):
+    """Shrink a mask inward by r pixels."""
+    if r <= 0:
+        return mask.copy()
+    return ndimage.distance_transform_edt(mask) > r
+
+
+def _round_convex_corners(mask, r):
+    """Round the outer corners of a mask with radius r (an opening)."""
+    return _dilate(_erode(mask, r), r)
+
+
+def _text_mask(n, text, center_px, size_px):
+    im = Image.new("L", (n, n), 0)
+    ImageDraw.Draw(im).text(center_px, text, font=_font(size_px), fill=255, anchor="mm")
+    return np.asarray(im) > 127
+
+
+def _design_masks(path, half_mm, target_mm, res, n):
+    """Return (silhouette, fill) for the design, in image coordinates (row 0 at the top).
+
+    silhouette: the outline with holes filled in.
+    fill: the design's own filled areas, so silhouette minus fill is the set of holes.
+    """
+    ext = os.path.splitext(path)[1].lower()
+
+    if ext == ".png":
+        img = Image.open(path)
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            img = img.convert("RGBA")
+            white = Image.new("RGBA", img.size, (255, 255, 255, 255))
+            img = Image.alpha_composite(white, img)
+        dark = np.asarray(img.convert("L")) < 128
+        ys, xs = np.nonzero(dark)
+        if xs.size == 0:
+            raise PlateError("The design has no dark areas.")
+        crop = dark[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+        h_px, w_px = crop.shape
+        scale = min(target_mm / w_px, target_mm / h_px)     # mm per image pixel
+        new_w = max(1, int(round(w_px * scale / res)))
+        new_h = max(1, int(round(h_px * scale / res)))
+        small = Image.fromarray((crop * 255).astype(np.uint8), "L")
+        small = small.resize((new_w, new_h), RESAMPLE_BILINEAR)
+        small = np.asarray(small) > 127
+        fill = np.zeros((n, n), dtype=bool)
+        x0 = (n - new_w) // 2
+        y0 = (n - new_h) // 2
+        fill[y0:y0 + new_h, x0:x0 + new_w] = small
+        return ndimage.binary_fill_holes(fill), fill
+
+    subs = core.polygons_from_svg(path)
+    all_pts = np.vstack(subs)
+    xmin, ymin = all_pts.min(axis=0)
+    xmax, ymax = all_pts.max(axis=0)
+    w = max(xmax - xmin, 1e-9)
+    h = max(ymax - ymin, 1e-9)
+    scale = min(target_mm / w, target_mm / h)              # mm per SVG unit
+    cx = (xmin + xmax) / 2
+    cy = (ymin + ymax) / 2
+
+    union = np.zeros((n, n), dtype=bool)
+    evenodd = np.zeros((n, n), dtype=bool)
+    for pts in subs:
+        px = (half_mm + (pts[:, 0] - cx) * scale) / res
+        py = (half_mm + (pts[:, 1] - cy) * scale) / res
+        im = Image.new("L", (n, n), 0)
+        ImageDraw.Draw(im).polygon(list(zip(px.tolist(), py.tolist())), fill=255)
+        m = np.asarray(im) > 0
+        union |= m
+        evenodd ^= m                                       # even-odd so holes work
+    return union, evenodd
+
+
+# ---- mesh from a height map ----------------------------------------------------
+
+def _runs(row):
+    d = np.diff(np.concatenate(([0], row.astype(np.int8), [0])))
+    starts = np.nonzero(d == 1)[0]
+    ends = np.nonzero(d == -1)[0]
+    return list(zip(starts.tolist(), ends.tolist()))
+
+
+def _greedy_rects(mask):
+    """Split a boolean mask into rectangles (r0, r1, c0, c1), merging rows where possible."""
+    rows = mask.shape[0]
+    rects = []
+    active = {}                                            # (c0, c1) -> first row
+    for r in range(rows):
+        new_active = {}
+        for run in _runs(mask[r]):
+            new_active[run] = active.pop(run, r)
+        for (c0, c1), r0 in active.items():
+            rects.append((r0, r, c0, c1))
+        active = new_active
+    for (c0, c1), r0 in active.items():
+        rects.append((r0, rows, c0, c1))
+    return rects
+
+
+def _quads_to_tris(p0, p1, p2, p3, hint):
+    """Two triangles per quad, wound so the normal points along hint (M, 3)."""
+    n = np.cross(p1 - p0, p2 - p0)
+    flip = np.einsum("ij,ij->i", n, hint) < 0
+    q1 = np.stack([p0, p1, p2], axis=1)
+    q2 = np.stack([p0, p2, p3], axis=1)
+    f = flip[:, None, None]
+    q1 = np.where(f, q1[:, [0, 2, 1]], q1)
+    q2 = np.where(f, q2[:, [0, 2, 1]], q2)
+    return np.concatenate([q1, q2])
+
+
+def _rects_to_tris(rects, z_units, res, facing_up):
+    """rects: (K, 4) array of r0, r1, c0, c1. z_units: (K,) heights in UNIT steps."""
+    if len(rects) == 0:
+        return np.empty((0, 3, 3))
+    r0, r1, c0, c1 = (rects[:, i].astype(float) for i in range(4))
+    z = z_units.astype(float) * UNIT
+    x0, x1 = c0 * res, c1 * res
+    y0, y1 = r0 * res, r1 * res
+    p0 = np.stack([x0, y0, z], axis=1)
+    p1 = np.stack([x1, y0, z], axis=1)
+    p2 = np.stack([x1, y1, z], axis=1)
+    p3 = np.stack([x0, y1, z], axis=1)
+    hint = np.tile([0.0, 0.0, 1.0 if facing_up else -1.0], (len(rects), 1))
+    return _quads_to_tris(p0, p1, p2, p3, hint)
+
+
+def heightmap_to_triangles(Hq, res):
+    """Convert a height map (integers in UNIT steps, rows = y, cols = x) into a closed mesh.
+
+    Returns an (F, 3, 3) array of triangle corners in mm."""
+    tris = []
+
+    # Top faces: one set of rectangles per height level.
+    top_rects, top_levels = [], []
+    for level in np.unique(Hq):
+        if level <= 0:
+            continue
+        for r0, r1, c0, c1 in _greedy_rects(Hq == level):
+            top_rects.append((r0, r1, c0, c1))
+            top_levels.append(level)
+    if top_rects:
+        tris.append(_rects_to_tris(np.array(top_rects), np.array(top_levels), res, True))
+
+    # Bottom face: everything that is above the zero plane.
+    bottom = [(r0, r1, c0, c1) for r0, r1, c0, c1 in _greedy_rects(Hq > 0)]
+    if bottom:
+        bottom = np.array(bottom)
+        tris.append(_rects_to_tris(bottom, np.zeros(len(bottom)), res, False))
+
+    # Side walls: wherever a cell is higher than its neighbour.
+    P = np.pad(Hq, 1, constant_values=0)
+    C = P[1:-1, 1:-1]
+    neighbours = [
+        (P[1:-1, 2:], (1, 0)),     # +x
+        (P[1:-1, :-2], (-1, 0)),   # -x
+        (P[2:, 1:-1], (0, 1)),     # +y
+        (P[:-2, 1:-1], (0, -1)),   # -y
+    ]
+    for B, (dx, dy) in neighbours:
+        rr, cc = np.nonzero(C > B)
+        if rr.size == 0:
+            continue
+        za = C[rr, cc].astype(float) * UNIT
+        zb = B[rr, cc].astype(float) * UNIT
+        y0, y1 = rr * res, (rr + 1) * res
+        x0, x1 = cc * res, (cc + 1) * res
+        hint = np.tile([float(dx), float(dy), 0.0], (rr.size, 1))
+        if dx != 0:
+            x = np.where(dx > 0, x1, x0)
+            p0 = np.stack([x, y0, zb], axis=1)
+            p1 = np.stack([x, y1, zb], axis=1)
+            p2 = np.stack([x, y1, za], axis=1)
+            p3 = np.stack([x, y0, za], axis=1)
+        else:
+            y = np.where(dy > 0, (rr + 1) * res, rr * res)
+            p0 = np.stack([x0, y, zb], axis=1)
+            p1 = np.stack([x1, y, zb], axis=1)
+            p2 = np.stack([x1, y, za], axis=1)
+            p3 = np.stack([x0, y, za], axis=1)
+        tris.append(_quads_to_tris(p0, p1, p2, p3, hint))
+
+    return np.concatenate(tris) if tris else np.empty((0, 3, 3))
+
+
+# ---- the plate ---------------------------------------------------------------
+
+def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
+                    floor_thickness=3.0, corner_radius=5.0, stamp_height=1.0,
+                    logo_on=True, logo_scale=0.2, logo_number_depth=0.4,
+                    logo_word_depth=0.6, logo_x=0.0, logo_y=0.0, logo_preview=False,
+                    text_on=True, text_string="4pottery.ca", text_depth=0.5,
+                    label_y_ratio=-0.65, label_size_ratio=0.1, label_x=0.0,
+                    resolution=0.1, mirror=False):
+    """Write the plate STL to out_path and return a dict describing it."""
+    if plate_size not in SIZES:
+        raise PlateError("Plate size must be XL, L, M or S.")
+    if clearance < 0 or floor_thickness <= 0 or corner_radius < 0 or stamp_height < 0:
+        raise PlateError("Clearance and corner radius can't be negative, and the floor must be above 0.")
+    if not 0.05 <= resolution <= 0.5:
+        raise PlateError("Resolution must be between 0.05 and 0.5 mm.")
+    if logo_scale <= 0:
+        raise PlateError("Logo size must be above 0.")
+
+    outer, border = SIZES[plate_size]
+    n = int(round(outer / resolution))
+    res = outer / n                                        # exact mm per pixel
+    half = outer / 2
+    target = outer - 2 * (clearance + border)
+    if target <= 0:
+        raise PlateError("The border is too wide for this plate size.")
+
+    sil, fill = _design_masks(design_path, half, target, res, n)
+    if not sil.any():
+        raise PlateError("Could not find a shape in the design.")
+    holes = sil & ~fill
+
+    # Outer edge of the border, with rounded corners, and the inner edge of the ring.
+    outer_mask = _round_convex_corners(_dilate(sil, (clearance + border) / res),
+                                       corner_radius / res)
+    border_mask = outer_mask & ~_dilate(sil, clearance / res)
+
+    H = np.zeros((n, n), dtype=np.float32)
+    H[sil | border_mask] = floor_thickness
+    H[holes] = floor_thickness + stamp_height              # holes become the raised stamp
+
+    # Logo and label. Positions are in image pixels; image rows run top to bottom.
+    ys, xs = np.nonzero(sil)
+    cx_px, cy_px = xs.mean(), ys.mean()                    # balance point of the shape
+    lx = cx_px + logo_x / res
+    ly = cy_px - logo_y / res
+    number_mm = logo_scale * REFERENCE_OUTER
+    number_px = number_mm / res
+
+    logo_depth = np.zeros((n, n), dtype=np.float32)
+    label_depth = np.zeros((n, n), dtype=np.float32)
+    if logo_on:
+        num = _text_mask(n, "4", (lx, ly), number_px)
+        word = _text_mask(n, "POTTERY", (lx, ly), number_px * 0.2)
+        logo_depth[num] = logo_number_depth
+        logo_depth = np.maximum(logo_depth, np.where(word, logo_word_depth, 0.0))
+    if text_on and text_string:
+        label_y_mm = number_mm * label_y_ratio
+        lxl = lx + label_x / res
+        lyl = ly - label_y_mm / res                        # negative ratio = below the logo
+        label = _text_mask(n, text_string, (lxl, lyl), number_px * label_size_ratio)
+        label_depth[label] = text_depth
+
+    if logo_on and logo_preview:
+        H = H + logo_depth                                 # show the logo raised, to check it
+        cut = label_depth
+    else:
+        cut = np.maximum(logo_depth, label_depth)
+
+    H = np.where((cut > 0) & (H > 0), H - cut, H).astype(np.float32)
+
+    # Image rows run top to bottom; the mesh needs y to run up.
+    H_up = H[::-1]
+    if mirror:
+        H_up = H_up[:, ::-1]
+    Hq = np.rint(H_up / UNIT).astype(np.int32)
+
+    tris = heightmap_to_triangles(Hq, res)
+    if len(tris) == 0:
+        raise PlateError("The plate came out empty.")
+    core.write_binary_stl(out_path, tris, name=os.path.basename(out_path))
+
+    return {
+        "triangles": int(len(tris)),
+        "plate_size": plate_size,
+        "outer_mm": outer,
+        "resolution_mm": round(res, 4),
+        "stamp_area_mm2": round(float(holes.sum()) * res * res, 1),
+        "logo": bool(logo_on),
+        "label": bool(text_on and text_string),
+    }
+
+
+def output_name(design_name, *, plate_size):
+    base = os.path.splitext(os.path.basename(design_name))[0]
+    return f"{base}_plate_{plate_size}.stl"

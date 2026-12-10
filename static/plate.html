@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Garage: plate press</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <h1><a href="index.html">The Garage</a> / Plate press</h1>
+    <p>Upload a shape. Its outline becomes the plate, and any holes in it are raised as a stamp.</p>
+  </header>
+
+  <main>
+    <form id="controls">
+      <fieldset>
+        <legend>Design</legend>
+        <label class="file">
+          <span>SVG or PNG file</span>
+          <input type="file" id="design" name="design" accept=".svg,.png" required>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Plate size</legend>
+        <div class="segmented">
+          <label><input type="radio" name="plate_size" value="S" checked> S (160 mm)</label>
+          <label><input type="radio" name="plate_size" value="M"> M (200 mm)</label>
+          <label><input type="radio" name="plate_size" value="L"> L (240 mm)</label>
+          <label><input type="radio" name="plate_size" value="XL"> XL (300 mm)</label>
+        </div>
+        <p class="hint">Sizes are the outer footprint, border included.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Stamp and plate (mm)</legend>
+        <div class="grid">
+          <label>Stamp height <input type="number" name="stamp_height" value="1.0" min="0" step="0.1"></label>
+          <label>Floor thickness <input type="number" name="floor_thickness" value="3.0" min="0.5" step="0.5"></label>
+          <label>Clearance <input type="number" name="clearance" value="0.25" min="0" step="0.05"></label>
+          <label>Corner radius <input type="number" name="corner_radius" value="5" min="0" step="1"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Logo</legend>
+        <label class="toggle"><input type="checkbox" name="logo_on" checked> Cut the "4 POTTERY" logo</label>
+        <label class="toggle"><input type="checkbox" name="logo_preview"> Show logo raised, to check it</label>
+        <div class="grid">
+          <label>Logo size (fraction of S) <input type="number" name="logo_scale" value="0.2" min="0.05" max="1" step="0.01"></label>
+          <label>Nudge X (mm) <input type="number" name="logo_x" value="0" step="0.5"></label>
+          <label>Nudge Y (mm) <input type="number" name="logo_y" value="0" step="0.5"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Website label</legend>
+        <label class="toggle"><input type="checkbox" name="text_on" checked> Cut the label under the logo</label>
+        <label>Text <input type="text" name="text_string" value="4pottery.ca"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Detail</legend>
+        <div class="segmented">
+          <label><input type="radio" name="resolution" value="0.2"> Quick</label>
+          <label><input type="radio" name="resolution" value="0.1" checked> Standard</label>
+          <label><input type="radio" name="resolution" value="0.05"> Fine</label>
+        </div>
+        <p class="hint">Finer detail makes bigger files.</p>
+        <label class="toggle"><input type="checkbox" name="mirror"> Mirror left to right</label>
+      </fieldset>
+
+      <button type="submit" id="build">Build plate</button>
+      <p id="status" role="status"></p>
+    </form>
+
+    <section class="preview">
+      <div id="viewer" aria-label="3D preview of the plate"></div>
+      <div class="result">
+        <p id="stats" class="hint">Choose a design and press Build plate.</p>
+        <a id="download" class="button" hidden>Download STL</a>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="plate.js"></script>
+</body>
+</html>
