@@ -10,6 +10,7 @@ import tempfile
 
 from flask import Flask, after_this_request, jsonify, request, send_file, send_from_directory
 
+from cutter.cookie import build_cutter_stl, output_name as cutter_output_name
 from plate.press import PlateError, build_plate_stl, output_name as plate_output_name
 from roller.service import ValidationError, build_stl, output_name
 
@@ -164,6 +165,63 @@ def render_plate():
     response = send_file(out_path, mimetype="model/stl", as_attachment=True, download_name=name)
     response.headers["X-Plate-Stats"] = json.dumps(stats)
     response.headers["Access-Control-Expose-Headers"] = "X-Plate-Stats"
+    return response
+
+
+def _cutter_options_from_form(form):
+    return {
+        "target_w": _float(form, "target_w", 80.0),
+        "wall": _float(form, "wall", 1.2),
+        "edge": _float(form, "edge", 0.4),
+        "blade_h": _float(form, "blade_h", 20.0),
+        "bevel_h": _float(form, "bevel_h", 6.0),
+        "grip_h": _float(form, "grip_h", 5.0),
+        "grip_out": _float(form, "grip_out", 3.0),
+        "stab_w": _float(form, "stab_w", 3.0),
+        "stab_h": _float(form, "stab_h", 2.0),
+        "extra_stabilizers": int(_float(form, "extra_stabilizers", 0)),
+        "quality": form.get("quality", "standard"),
+        "mirror": _bool(form, "mirror"),
+    }
+
+
+@app.post("/api/cutter")
+def render_cutter():
+    upload = request.files.get("design")
+    if upload is None or upload.filename == "":
+        return jsonify(error="Choose an SVG or PNG design first."), 400
+
+    ext = os.path.splitext(upload.filename)[1].lower()
+    if ext != ".png":
+        return jsonify(error="The cookie cutter takes PNG designs for now."), 400
+
+    try:
+        options = _cutter_options_from_form(request.form)
+    except ValueError:
+        return jsonify(error="One of the numbers isn't valid."), 400
+
+    work_dir = tempfile.mkdtemp(prefix="garage_cutter_")
+
+    @after_this_request
+    def _cleanup(response):
+        shutil.rmtree(work_dir, ignore_errors=True)
+        return response
+
+    design_path = os.path.join(work_dir, "design" + ext)
+    out_path = os.path.join(work_dir, "cutter.stl")
+    upload.save(design_path)
+
+    try:
+        stats = build_cutter_stl(design_path, out_path, **options)
+    except PlateError as exc:
+        return jsonify(error=str(exc)), 400
+    except Exception as exc:
+        return jsonify(error=f"Could not build the cutter: {exc}"), 500
+
+    name = cutter_output_name(upload.filename, target_w=options["target_w"])
+    response = send_file(out_path, mimetype="model/stl", as_attachment=True, download_name=name)
+    response.headers["X-Cutter-Stats"] = json.dumps(stats)
+    response.headers["Access-Control-Expose-Headers"] = "X-Cutter-Stats"
     return response
 
 

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Garage: cookie cutter</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <h1><a href="index.html">The Garage</a> / Cookie cutter</h1>
+    <p>Upload a shape. Its outline becomes the cutter. Holes in the design are cut out too, and each one gets stabilizers joining it to the outer wall.</p>
+  </header>
+
+  <main>
+    <form id="controls">
+      <fieldset>
+        <legend>Design</legend>
+        <label class="file">
+          <span>PNG file</span>
+          <input type="file" id="design" name="design" accept=".png" required>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Size (mm)</legend>
+        <div class="grid">
+          <label>Width <input type="number" name="target_w" value="80" min="10" step="1"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Blade and grip (mm)</legend>
+        <div class="grid">
+          <label>Blade height <input type="number" name="blade_h" value="20" min="1" step="1"></label>
+          <label>Slanted part height <input type="number" name="bevel_h" value="6" min="0" step="0.5"></label>
+          <label>Wall thickness <input type="number" name="wall" value="1.2" min="0.4" step="0.1"></label>
+          <label>Cutting edge thickness <input type="number" name="edge" value="0.4" min="0.1" step="0.1"></label>
+          <label>Grip height <input type="number" name="grip_h" value="5" min="0.5" step="0.5"></label>
+          <label>Grip lip <input type="number" name="grip_out" value="3" min="0" step="0.5"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Stabilizers (mm)</legend>
+        <p class="hint">Holes always get stabilizers. Add extra ones to flimsy shapes without holes.</p>
+        <div class="grid">
+          <label>Width <input type="number" name="stab_w" value="3" min="0.5" step="0.5"></label>
+          <label>Height from blade top <input type="number" name="stab_h" value="2" min="0.5" step="0.5"></label>
+          <label>Extra stabilizers <input type="number" name="extra_stabilizers" value="0" min="0" max="2" step="1"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Detail</legend>
+        <div class="segmented">
+          <label><input type="radio" name="quality" value="quick"> Quick</label>
+          <label><input type="radio" name="quality" value="standard" checked> Standard</label>
+        </div>
+        <p class="hint">Standard takes longer and makes a bigger file.</p>
+        <label class="toggle"><input type="checkbox" name="mirror"> Mirror left to right</label>
+      </fieldset>
+
+      <button type="submit" id="build">Build cutter</button>
+      <p id="status" role="status"></p>
+    </form>
+
+    <section class="preview">
+      <div id="viewer" aria-label="3D preview of the cookie cutter"></div>
+      <div class="result">
+        <p id="stats" class="hint">Choose a design and press Build cutter.</p>
+        <a id="download" class="button" hidden>Download STL</a>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="cutter.js"></script>
+</body>
+</html>

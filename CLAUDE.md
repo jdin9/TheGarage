@@ -14,6 +14,8 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   `output_name(...)` builds the download filename. Edit this when you add roller options.
 - `plate/press.py`: the plate press builder, a Python port of the OpenSCAD PlatePress file.
   It builds a height map and turns it into a closed mesh (no OpenSCAD needed).
+- `cutter/cookie.py`: the cookie cutter builder (`build_cutter_stl`). It reads the design with
+  the plate press's loader, builds a voxel solid, and meshes it with marching cubes.
 - `static/index.html`: home page with a card for each tool. Cards for cookie cutter and
   stamps are placeholders.
 - `static/roller.html` + `roller.js`: the texture roller page.
@@ -43,9 +45,21 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   website text scales with the border, capped at 20 mm (2 cm).
 - If the design has holes, the logo is not drawn. Only the website goes in the border. With
   no design, the logo and website sit on the base.
-- The website is straight, unrotated text. It is placed in the flattest spot of the ring (a
-  horizontal box fully inside the ring, with the most clearance from the shape) and shrinks
-  until it fits.
+- The website is straight text (letters are rigidly rotated, never warped). Its baseline runs
+  parallel to the inner outline at its spot. It is kept upright, so spots that would read
+  upside down are skipped. It shrinks until it fits.
+
+## Cookie cutter rules
+- The blade follows the design's outline, and holes get their own cutter wall too. The blade
+  is `edge` thick at the bottom, slants to `wall` over `bevel_h`, and stays `wall` to
+  `blade_h`. The grip sits on top and sticks out `grip_out` past the outline.
+- Each hole is a loose piece, so it gets stabilizers (`stab_w` wide, in the top `stab_h`
+  of the blade and grip). A stabilizer is only accepted if a straight bar runs through solid
+  material from the hole's edge to the outer edge, with its full width inside the design. So
+  stabilizers always connect.
+- `extra_stabilizers` (0 to 2) adds bars across the widest part, for designs without holes.
+- PNG designs only for now. SVG input is not supported by the cutter yet.
+- Quick is 0.4 mm voxels (about 19 MB), standard is 0.3 mm (about 34 MB for the test face).
 
 ## Design rules that matter
 - Crop keeps the design at full scale on a 150 mm page. Stretch fits the whole design to the
