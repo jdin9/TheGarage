@@ -107,6 +107,7 @@ def _plate_options_from_form(form):
 
     return {
         "plate_size": text("plate_size", "S"),
+        "border_width": _float(form, "border_width", None),
         "clearance": _float(form, "clearance", 0.25),
         "floor_thickness": _float(form, "floor_thickness", 3.0),
         "corner_radius": _float(form, "corner_radius", 5.0),

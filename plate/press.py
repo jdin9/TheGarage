@@ -241,7 +241,8 @@ def heightmap_to_triangles(Hq, res):
 MIN_STAMP_AREA_MM2 = 1.0   # holes smaller than this are ignored when deciding there is a design
 GAP_MM = 0.5               # space kept around the logo block
 SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.25, 0.2)   # sizes tried, largest first
-BORDER_LABEL_MM = 14.0     # website text height to try first in the border
+MAX_BORDER_LABEL_MM = 20.0  # website text never gets taller than 2 cm
+BORDER_TEXT_FRACTION = 0.8  # website text starts at this fraction of the border width
 
 
 def _text_size(text, px):
@@ -293,7 +294,7 @@ def _place_label_in_border(free, sil, res, label_text, label_px, label_x, logo_y
 
 # ---- the plate ---------------------------------------------------------------
 
-def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
+def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None, clearance=0.25,
                     floor_thickness=3.0, corner_radius=5.0, stamp_height=1.0,
                     logo_on=True, logo_scale=0.2, logo_number_depth=0.4,
                     logo_word_depth=0.6, logo_x=0.0, logo_y=0.0, logo_preview=False,
@@ -310,7 +311,10 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
     if logo_scale <= 0:
         raise PlateError("Logo size must be above 0.")
 
-    outer, border = SIZES[plate_size]
+    outer, default_border = SIZES[plate_size]
+    border = default_border if border_width is None else float(border_width)
+    if border <= 0:
+        raise PlateError("Border width must be above 0.")
     n = int(round(outer / resolution))
     res = outer / n                                        # exact mm per pixel
     half = outer / 2
@@ -345,8 +349,9 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
         if has_design:
             # A design (stamp holes) means no logo. The website goes in the border.
             free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
+            start_mm = min(MAX_BORDER_LABEL_MM, border * BORDER_TEXT_FRACTION)
             label_px, centre_label = _place_label_in_border(
-                free, sil, res, text_string, BORDER_LABEL_MM / res,
+                free, sil, res, text_string, start_mm / res,
                 label_x, logo_y) if show_label else (None, None)
             num_px = None
             centre_num = None
@@ -398,6 +403,7 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
         "logo": bool(logo_on and not has_design),
         "label": bool(text_on and text_string),
         "placement": placement,
+        "border_mm": border,
     }
 
 
