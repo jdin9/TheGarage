@@ -50,16 +50,18 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   upside down are skipped. It shrinks until it fits.
 
 ## Cookie cutter rules
-- The blade follows the design's outline, and holes get their own cutter wall too. The blade
-  is `edge` thick at the bottom, slants to `wall` over `bevel_h`, and stays `wall` to
-  `blade_h`. The grip sits on top and sticks out `grip_out` past the outline.
-- Each hole is a loose piece, so it gets stabilizers (`stab_w` wide, in the top `stab_h`
-  of the blade and grip). A stabilizer is only accepted if a straight bar runs through solid
-  material from the hole's edge to the outer edge, with its full width inside the design. So
-  stabilizers always connect.
+- The walls come from smooth signed distance fields, then marching cubes. This keeps the curves
+  smooth (no voxel stepping).
+- The blade follows the outline, and holes get their own cut wall too. The wall is `edge` thick
+  at the bottom and curves up to `wall` over `bevel_h` (exponent `BEVEL_CURVE`).
+- The grip sits on top, but only sticks out past the outside outline. It never covers a hole, so
+  anything stuck in a hole can be poked out.
+- Each hole gets one straight stabilizer (`stab_w` wide, top `stab_h` of the blade and grip). It
+  runs from the outer wall, through the dough, across the hole, and out the other side. Only lines
+  that stay inside the design with their full width are accepted.
 - `extra_stabilizers` (0 to 2) adds bars across the widest part, for designs without holes.
-- PNG designs only for now. SVG input is not supported by the cutter yet.
-- Quick is 0.4 mm voxels (about 19 MB), standard is 0.3 mm (about 34 MB for the test face).
+- PNG designs only for now. Quick is 0.4 mm voxels, standard is 0.3 mm. Edges thinner than about
+  0.3 mm can't be resolved at these sizes, so `edge` must be at least 0.3.
 
 ## Design rules that matter
 - Crop keeps the design at full scale on a 150 mm page. Stretch fits the whole design to the
