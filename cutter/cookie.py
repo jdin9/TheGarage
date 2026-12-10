@@ -20,7 +20,7 @@ marching cubes.
 import os
 
 import numpy as np
-from scipy import ndimage
+from scipy import ndimage, sparse
 from skimage import measure
 
 from plate import press
@@ -35,6 +35,7 @@ RIM_SAMPLE_MM = 1.0       # spacing of candidate stabilizer starts along each ho
 MAX_VOXEL_LAYERS = 1200   # guard against a huge grid
 
 RESOLUTIONS = {"quick": 0.4, "standard": 0.3}
+TAUBIN_ITERATIONS = 20   # smoothing passes on the cutter surface
 BEVEL_CURVE = 1.0          # straight bevel, like the OpenSCAD reference (1 = linear)
 
 
@@ -248,6 +249,24 @@ def _bar_mask(shape, p, q, half_w):
     return d2 <= half_w * half_w
 
 
+def _taubin_smooth(verts, faces, iterations, lam=0.5, mu=-0.53):
+    """Smooth the mesh so the voxel steps flatten out. Taubin smoothing shrinks it very
+    little, so the cutter keeps its size and its cut edges."""
+    n = len(verts)
+    rows = np.concatenate([faces[:, 0], faces[:, 1], faces[:, 2], faces[:, 1], faces[:, 2], faces[:, 0]])
+    cols = np.concatenate([faces[:, 1], faces[:, 2], faces[:, 0], faces[:, 0], faces[:, 1], faces[:, 2]])
+    adj = sparse.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
+    adj.data[:] = 1.0
+    deg = np.asarray(adj.sum(axis=1)).ravel()
+    deg[deg == 0] = 1.0
+    x = verts.astype(float)
+    for _ in range(iterations):
+        for step in (lam, mu):
+            lap = (adj @ x) / deg[:, None] - x
+            x = x + step * lap
+    return x
+
+
 def _signed_distance(mask, res):
     """Signed distance in mm: positive inside the mask, negative outside."""
     inside = ndimage.distance_transform_edt(mask)
@@ -409,6 +428,7 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
     volume += 1e-4
     verts, faces, _, _ = measure.marching_cubes(volume, level=0.0, spacing=(res, res, res))
     verts = verts - pad * res
+    verts = _taubin_smooth(verts, faces, TAUBIN_ITERATIONS)
     # verts are (row, col, z). Image rows run top to bottom, so y runs down the rows.
     tris = verts[faces]
     x = tris[..., 1] - (n / 2) * res

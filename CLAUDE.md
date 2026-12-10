@@ -50,8 +50,8 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   upside down are skipped. It shrinks until it fits.
 
 ## Cookie cutter rules
-- The walls come from smooth signed distance fields, then marching cubes. This keeps the curves
-  smooth (no voxel stepping).
+- The walls come from smooth signed distance fields, then marching cubes. Then Taubin smoothing
+  (`TAUBIN_ITERATIONS`) flattens the remaining voxel steps. It keeps the cutter's size.
 - The blade follows the outline, and holes get their own cut wall too. The inner wall stays at
   `wall` from the cut line. The outer wall bevels in straight to the bottom, so the cutting
   edge (`edge` thick) sits on the inside. This matches the OpenSCAD reference (heart.stl).
