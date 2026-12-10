@@ -8,6 +8,7 @@ height map on a fine grid, then converted to a closed mesh:
 * The logo ("4" and "POTTERY") and the website label are cut into the top.
 """
 
+import math
 import os
 
 import numpy as np
@@ -235,6 +236,60 @@ def heightmap_to_triangles(Hq, res):
     return np.concatenate(tris) if tris else np.empty((0, 3, 3))
 
 
+# ---- logo and website placement ----------------------------------------------
+
+MIN_STAMP_AREA_MM2 = 1.0   # holes smaller than this are ignored when deciding there is a design
+GAP_MM = 0.5               # space kept around the logo block
+SCALES = (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4)   # logo sizes tried, largest first
+
+
+def _text_size(text, px):
+    left, top, right, bottom = _font(px).getbbox(text, anchor="mm")
+    return right - left, bottom - top
+
+
+def _find_fit(free, bh, bw, score):
+    """Top-left (row, col) of a bh x bw window that is entirely free, preferring the
+    window whose centre is farthest from the shape (score). None if nothing fits."""
+    n = free.shape[0]
+    if bh > n or bw > n:
+        return None
+    S = np.zeros((n + 1, n + 1), dtype=np.int64)
+    S[1:, 1:] = np.cumsum(np.cumsum(free, axis=0, dtype=np.int64), axis=1)
+    sums = S[bh:, bw:] - S[:n + 1 - bh, bw:] - S[bh:, :n + 1 - bw] + S[:n + 1 - bh, :n + 1 - bw]
+    ok = sums == bh * bw
+    if not ok.any():
+        return None
+    ys, xs = np.nonzero(ok)
+    values = score[ys + bh // 2, xs + bw // 2]
+    k = int(np.argmax(values))
+    return int(ys[k]), int(xs[k])
+
+
+def _place_label_in_border(free, sil, res, label_text, label_px, label_x, logo_y):
+    """Find room for the website in the border, shrinking it until it fits.
+    Returns (label_px, centre_label)."""
+    dist_from_shape = ndimage.distance_transform_edt(~sil)
+    margin = GAP_MM / res
+    base_px = label_px
+
+    for scale in SCALES:
+        px = base_px * scale
+        lab_w, lab_h = _text_size(label_text, px)
+        bw = int(math.ceil(lab_w + 2 * margin))
+        bh = int(math.ceil(lab_h + 2 * margin))
+
+        spot = _find_fit(free, bh, bw, dist_from_shape)
+        if spot is None:
+            continue
+        y0, x0 = spot
+        centre = (x0 + bw / 2 + label_x / res, y0 + bh / 2 - logo_y / res)
+        return px, centre
+
+    raise PlateError("There isn't room in the border for the website. "
+                     "Try a bigger plate size or a shorter website name.")
+
+
 # ---- the plate ---------------------------------------------------------------
 
 def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
@@ -277,26 +332,42 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
     H[holes] = floor_thickness + stamp_height              # holes become the raised stamp
 
     # Logo and label. Positions are in image pixels; image rows run top to bottom.
-    ys, xs = np.nonzero(sil)
-    cx_px, cy_px = xs.mean(), ys.mean()                    # balance point of the shape
-    lx = cx_px + logo_x / res
-    ly = cy_px - logo_y / res
-    number_mm = logo_scale * REFERENCE_OUTER
-    number_px = number_mm / res
-
+    # With a design (stamp holes), the logo and website go in the border. Without one,
+    # they go in the centre of the base.
+    show_label = text_on and bool(text_string)
+    has_design = float(holes.sum()) * res * res >= MIN_STAMP_AREA_MM2
     logo_depth = np.zeros((n, n), dtype=np.float32)
     label_depth = np.zeros((n, n), dtype=np.float32)
-    if logo_on:
-        num = _text_mask(n, "4", (lx, ly), number_px)
-        word = _text_mask(n, "POTTERY", (lx, ly), number_px * 0.2)
-        logo_depth[num] = logo_number_depth
-        logo_depth = np.maximum(logo_depth, np.where(word, logo_word_depth, 0.0))
-    if text_on and text_string:
-        label_y_mm = number_mm * label_y_ratio
-        lxl = lx + label_x / res
-        lyl = ly - label_y_mm / res                        # negative ratio = below the logo
-        label = _text_mask(n, text_string, (lxl, lyl), number_px * label_size_ratio)
-        label_depth[label] = text_depth
+    placement = "center"
+
+    if logo_on or show_label:
+        if has_design:
+            # A design (stamp holes) means no logo. The website goes in the border.
+            free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
+            label_px, centre_label = _place_label_in_border(
+                free, sil, res, text_string, logo_scale * REFERENCE_OUTER / res * label_size_ratio,
+                label_x, logo_y) if show_label else (None, None)
+            num_px = None
+            centre_num = None
+            placement = "border"
+        else:
+            ys, xs = np.nonzero(sil)
+            cx_px, cy_px = xs.mean(), ys.mean()            # balance point of the shape
+            num_px = logo_scale * REFERENCE_OUTER / res
+            label_px = num_px * label_size_ratio
+            centre_num = (cx_px + logo_x / res, cy_px - logo_y / res)
+            label_y_mm = logo_scale * REFERENCE_OUTER * label_y_ratio
+            centre_label = (centre_num[0] + label_x / res,
+                            centre_num[1] - label_y_mm / res)  # negative ratio = below
+
+        if logo_on and not has_design:
+            num = _text_mask(n, "4", centre_num, num_px)
+            word = _text_mask(n, "POTTERY", centre_num, num_px * 0.2)
+            logo_depth[num] = logo_number_depth
+            logo_depth = np.maximum(logo_depth, np.where(word, logo_word_depth, 0.0))
+        if show_label:
+            label = _text_mask(n, text_string, centre_label, label_px)
+            label_depth[label] = text_depth
 
     if logo_on and logo_preview:
         H = H + logo_depth                                 # show the logo raised, to check it
@@ -323,8 +394,9 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", clearance=0.25,
         "outer_mm": outer,
         "resolution_mm": round(res, 4),
         "stamp_area_mm2": round(float(holes.sum()) * res * res, 1),
-        "logo": bool(logo_on),
+        "logo": bool(logo_on and not has_design),
         "label": bool(text_on and text_string),
+        "placement": placement,
     }
 
 
