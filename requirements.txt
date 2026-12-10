@@ -4,3 +4,4 @@ pillow
 scipy
 svgelements==1.9.6
 gunicorn>=22
+scikit-image>=0.22
