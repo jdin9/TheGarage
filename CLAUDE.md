@@ -36,7 +36,7 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 - `python3 -m pip install -r requirements.txt`, then `python3 app.py`, then open
   http://127.0.0.1:5000.
 - Quick route check without a browser: use Flask's test client (`app.app.test_client()`).
-- The Python code needs `svgelements` for SVG input. PNG input works without it.
+- The Python code needs `svgelements` for SVG input (it is in requirements.txt). PNG input works without it.
 
 ## Open items
 - Hosting: the STL for a large roller is about 35 MB. A serverless host with a small response
@@ -44,4 +44,5 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   Either host the Flask app on a server that doesn't have that limit, or change the app to
   store results in object storage and return a link.
 - The three.js preview loads from a CDN, so it needs internet access.
-- Not yet tested in a browser. The SVG path has not been run with the real `svgelements`.
+- Tested by the user locally: PNG and SVG uploads both work.
+- Not yet confirmed: whether the 3D preview renders in the browser.
