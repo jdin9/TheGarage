@@ -312,47 +312,90 @@ def _to_xy(s, dv, sgn, L0, Ltot, L, thetas, r_mid, cx, cy):
     return cx + rho * np.cos(th), cy + rho * np.sin(th)
 
 
-def _straight_label_in_border(free, sil, outer_mask, res, text, start_px):
-    """Place the website as straight, unrotated text in the border ring.
+def _inner_edge(sil):
+    """Distance from the shape's centre to its outline along rays at each angle.
+    Returns (cx, cy, thetas, r_in) with thetas from -pi to pi."""
+    ys, xs = np.nonzero(sil)
+    cx, cy = xs.mean(), ys.mean()
+    n = sil.shape[0]
+    thetas = np.linspace(-np.pi, np.pi, 1440, endpoint=False)
+    rs = np.arange(0, n * 1.5, 0.5)
+    X = cx + np.outer(np.cos(thetas), rs)
+    Y = cy + np.outer(np.sin(thetas), rs)
+    sil_s = ndimage.map_coordinates(sil.astype(np.float32), [Y, X], order=0, cval=0)
+    idx = np.arange(rs.size)[None, :]
+    last_in = np.where(sil_s > 0.5, idx, -1).max(axis=1)
+    return cx, cy, thetas, rs[np.clip(last_in, 0, None)]
 
-    It looks for a horizontal box that sits fully inside the ring and keeps the
-    most clearance from the shape. That spot is the flattest part of the ring, so
-    the text stays straight. The text starts at full size and shrinks until a box fits.
+
+def _aligned_label_in_border(free, sil, outer_mask, res, text, start_px, clearance):
+    """Place the website in the border ring, parallel to the inner outline.
+
+    At each spot on the inner outline, the text's baseline is rotated to match the
+    outline's direction there. The letters themselves stay straight (rigid rotation,
+    no warping). The text starts at full size and shrinks until a spot fits fully
+    inside the ring. Among the spots that fit, the one with the most clearance from
+    the shape is used.
     """
     n = sil.shape[0]
+    cx, cy, thetas, r_in = _inner_edge(sil)
     dist_shape = ndimage.distance_transform_edt(~sil)
-    integ = np.zeros((n + 1, n + 1), dtype=np.int64)
-    integ[1:, 1:] = free.astype(np.int64).cumsum(0).cumsum(1)
-    margin = max(1, int(round(GAP_MM / res)))
+    gap_px = (clearance + GAP_MM) / res
+    dth = np.radians(0.5)
+
+    def edge_point(theta):
+        r = float(np.interp(theta, thetas, r_in, period=2 * np.pi))
+        return np.array([cx + r * np.cos(theta), cy + r * np.sin(theta)])
 
     for scale in SCALES:
         font = _font(start_px * scale)
         left, top, right, bottom = font.getbbox(text)
+        margin = max(1, int(round(GAP_MM / res)))
         W = int(right - left) + 2 * margin
         H = int(bottom - top) + 2 * margin
-        if W >= n or H >= n:
-            continue
-
-        # ok[y, x]: the W x H box with top-left corner (y, x) is entirely in the ring.
-        sums = (integ[H:, W:] - integ[:-H, W:] - integ[H:, :-W] + integ[:-H, :-W])
-        ok = sums == W * H
-        if not ok.any():
-            continue
-
-        # Clearance: the smallest distance to the shape inside each box.
-        mf = ndimage.minimum_filter(dist_shape, size=(H, W), mode="constant", cval=0.0)
-        score = mf[H // 2:H // 2 + ok.shape[0], W // 2:W // 2 + ok.shape[1]]
-        score = np.where(ok, score, -1.0)
-        if score.max() <= 0:
-            continue
-
-        y, x = np.unravel_index(int(score.argmax()), score.shape)
         im = Image.new("L", (W, H), 0)
         ImageDraw.Draw(im).text((margin - left, margin - top), text, font=font, fill=255)
         rows, cols = np.nonzero(np.asarray(im) > 127)
-        mask = np.zeros((n, n), dtype=bool)
-        mask[y + rows, x + cols] = True
-        return mask & free
+        # Ink coordinates: u along the text (reading direction), v up from the baseline.
+        u_ink = cols + 0.5 - W / 2
+        v_ink = H - (rows + 0.5)
+        # Sample points covering the box, for the fit test.
+        su, sv = np.meshgrid(np.linspace(-W / 2, W / 2, W), np.linspace(0, H, H))
+        su, sv = su.ravel(), sv.ravel()
+
+        best = None
+        for theta in np.arange(-np.pi, np.pi, np.radians(ANCHOR_STEP_DEG)):
+            tangent = edge_point(theta + dth) - edge_point(theta - dth)
+            tangent = tangent / (np.linalg.norm(tangent) + 1e-12)
+            normal = np.array([tangent[1], -tangent[0]])
+            if normal @ np.array([np.cos(theta), np.sin(theta)]) < 0:
+                normal = -normal               # outward, away from the shape
+            across = np.array([-normal[1], normal[0]])   # reading direction
+            if normal[1] > 0.3:
+                continue                       # text would be upside down
+            base = edge_point(theta) + gap_px * normal
+
+            px = base[0] + su * across[0] + sv * normal[0]
+            py = base[1] + su * across[1] + sv * normal[1]
+            xi, yi = np.rint(px).astype(int), np.rint(py).astype(int)
+            if xi.min() < 0 or yi.min() < 0 or xi.max() >= n or yi.max() >= n:
+                continue
+            if not free[yi, xi].all():
+                continue
+            score = float(dist_shape[yi, xi].min())
+            if best is None or score > best[0]:
+                best = (score, base, across, normal)
+
+        if best is not None:
+            _, base, across, normal = best
+            xs_ = base[0] + u_ink * across[0] + v_ink * normal[0]
+            ys_ = base[1] + u_ink * across[1] + v_ink * normal[1]
+            xi = np.clip(np.rint(xs_).astype(int), 0, n - 1)
+            yi = np.clip(np.rint(ys_).astype(int), 0, n - 1)
+            mask = np.zeros((n, n), dtype=bool)
+            mask[yi, xi] = True
+            mask = ndimage.binary_closing(mask, iterations=1)
+            return mask & free
 
     raise PlateError("There isn't room in the border for the website. "
                      "Try a bigger plate size, a wider border, or a shorter website name.")
@@ -417,8 +460,8 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
             # A design (stamp holes) means no logo. The website goes in the border.
             free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
             start_mm = min(MAX_BORDER_LABEL_MM, border * BORDER_TEXT_FRACTION)
-            border_label = (_straight_label_in_border(free, sil, outer_mask, res,
-                                                   text_string, start_mm / res)
+            border_label = (_aligned_label_in_border(free, sil, outer_mask, res,
+                                                  text_string, start_mm / res, clearance)
                             if show_label else None)
             label_px, centre_label = None, None
             num_px = None
