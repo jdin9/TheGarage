@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Garage: roller builder</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <h1>The Garage</h1>
+    <p>Turn an SVG or PNG into a texture roller and preview it before you print.</p>
+  </header>
+
+  <main>
+    <form id="controls">
+      <fieldset>
+        <legend>Design</legend>
+        <label class="file">
+          <span>SVG or PNG file</span>
+          <input type="file" id="design" name="design" accept=".svg,.png" required>
+        </label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Size</legend>
+        <div class="segmented" data-name="size">
+          <label><input type="radio" name="size" value="test"> 1 inch</label>
+          <label><input type="radio" name="size" value="small"> 2 inch</label>
+          <label><input type="radio" name="size" value="large" checked> Large (150 mm)</label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Fit</legend>
+        <div class="segmented" data-name="fit">
+          <label><input type="radio" name="fit" value="stretch" checked> Stretch to fit</label>
+          <label><input type="radio" name="fit" value="crop"> Crop at full scale</label>
+        </div>
+        <div class="row" id="part-row">
+          <label>Part shown
+            <select name="part" id="part">
+              <option value="bottom" selected>Bottom</option>
+              <option value="middle">Middle</option>
+              <option value="top">Top</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Style</legend>
+        <div class="segmented" data-name="mode">
+          <label><input type="radio" name="mode" value="raised" checked> Raised</label>
+          <label><input type="radio" name="mode" value="cut"> Cut in</label>
+        </div>
+        <label class="toggle"><input type="checkbox" name="mirror"> Mirror left to right</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dimensions (mm)</legend>
+        <div class="grid">
+          <label>Relief <input type="number" name="relief" value="1.0" min="0.1" step="0.1"></label>
+          <label>End rounding <input type="number" name="edge" value="2.0" min="0" step="0.5"></label>
+          <label>Core wall <input type="number" name="core_wall" value="3.0" min="0.5" step="0.5"></label>
+          <label>Diameter <input type="number" name="diameter" value="40" min="10" step="1"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Quality</legend>
+        <div class="segmented" data-name="quality">
+          <label><input type="radio" name="quality" value="draft"> Draft</label>
+          <label><input type="radio" name="quality" value="standard" checked> Standard</label>
+          <label><input type="radio" name="quality" value="fine"> Fine</label>
+        </div>
+        <p class="hint">Fine files are much bigger and take longer to build.</p>
+      </fieldset>
+
+      <button type="submit" id="build">Build roller</button>
+      <p id="status" role="status"></p>
+    </form>
+
+    <section class="preview">
+      <div id="viewer" aria-label="3D preview of the roller"></div>
+      <div class="result">
+        <p id="stats" class="hint">Choose a design and press Build roller.</p>
+        <a id="download" class="button" hidden>Download STL</a>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
