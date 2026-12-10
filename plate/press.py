@@ -312,53 +312,47 @@ def _to_xy(s, dv, sgn, L0, Ltot, L, thetas, r_mid, cx, cy):
     return cx + rho * np.cos(th), cy + rho * np.sin(th)
 
 
-def _curved_label_in_border(free, sil, outer_mask, res, text, start_px):
-    """Find the spot in the border where the website fits best, bent to follow the ring.
-    Shrinks the text until it fits. Returns a boolean mask (or raises PlateError)."""
+def _straight_label_in_border(free, sil, outer_mask, res, text, start_px):
+    """Place the website as straight, unrotated text in the border ring.
+
+    It looks for a horizontal box that sits fully inside the ring and keeps the
+    most clearance from the shape. That spot is the flattest part of the ring, so
+    the text stays straight. The text starts at full size and shrinks until a box fits.
+    """
     n = sil.shape[0]
-    cx, cy, thetas, r_mid = _midline(sil, outer_mask)
-    L, Ltot = _arc_length(thetas, r_mid)
     dist_shape = ndimage.distance_transform_edt(~sil)
-    margin = max(1.0, GAP_MM / res)
+    integ = np.zeros((n + 1, n + 1), dtype=np.int64)
+    integ[1:, 1:] = free.astype(np.int64).cumsum(0).cumsum(1)
+    margin = max(1, int(round(GAP_MM / res)))
 
     for scale in SCALES:
         font = _font(start_px * scale)
-        left, top, right, bottom = font.getbbox(text, anchor="mm")
-        W = int(math.ceil((right - left) + 2 * margin))
-        H = int(math.ceil((bottom - top) + 2 * margin))
+        left, top, right, bottom = font.getbbox(text)
+        W = int(right - left) + 2 * margin
+        H = int(bottom - top) + 2 * margin
+        if W >= n or H >= n:
+            continue
+
+        # ok[y, x]: the W x H box with top-left corner (y, x) is entirely in the ring.
+        sums = (integ[H:, W:] - integ[:-H, W:] - integ[H:, :-W] + integ[:-H, :-W])
+        ok = sums == W * H
+        if not ok.any():
+            continue
+
+        # Clearance: the smallest distance to the shape inside each box.
+        mf = ndimage.minimum_filter(dist_shape, size=(H, W), mode="constant", cval=0.0)
+        score = mf[H // 2:H // 2 + ok.shape[0], W // 2:W // 2 + ok.shape[1]]
+        score = np.where(ok, score, -1.0)
+        if score.max() <= 0:
+            continue
+
+        y, x = np.unravel_index(int(score.argmax()), score.shape)
         im = Image.new("L", (W, H), 0)
-        ImageDraw.Draw(im).text((W / 2, H / 2), text, font=font, fill=255, anchor="mm")
+        ImageDraw.Draw(im).text((margin - left, margin - top), text, font=font, fill=255)
         rows, cols = np.nonzero(np.asarray(im) > 127)
-        s_ink, dv_ink = cols + 0.5 - W / 2, H / 2 - (rows + 0.5)
-
-        # Outline of the label box, used to check it fits in the ring.
-        bx = np.concatenate([np.arange(W), np.arange(W), np.zeros(H), np.full(H, W - 1)]).astype(float)
-        by = np.concatenate([np.zeros(W), np.full(W, H - 1), np.arange(H), np.arange(H)]).astype(float)
-        s_box, dv_box = bx + 0.5 - W / 2, H / 2 - (by + 0.5)
-
-        best = None
-        for theta0 in np.arange(-np.pi, np.pi, np.radians(ANCHOR_STEP_DEG)):
-            sgn = 1.0 if np.sin(theta0) >= 0 else -1.0
-            L0 = float(np.interp(theta0, thetas, L, period=2 * np.pi))
-            xb, yb = _to_xy(s_box, dv_box, sgn, L0, Ltot, L, thetas, r_mid, cx, cy)
-            xi, yi = np.rint(xb).astype(int), np.rint(yb).astype(int)
-            if xi.min() < 0 or yi.min() < 0 or xi.max() >= n or yi.max() >= n:
-                continue
-            if not free[yi, xi].all():
-                continue
-            score = float(dist_shape[yi, xi].min())
-            if best is None or score > best[0]:
-                best = (score, sgn, L0)
-
-        if best is not None:
-            _, sgn, L0 = best
-            xs_, ys_ = _to_xy(s_ink, dv_ink, sgn, L0, Ltot, L, thetas, r_mid, cx, cy)
-            xi = np.clip(np.rint(xs_).astype(int), 0, n - 1)
-            yi = np.clip(np.rint(ys_).astype(int), 0, n - 1)
-            mask = np.zeros((n, n), dtype=bool)
-            mask[yi, xi] = True
-            mask = ndimage.binary_closing(mask, iterations=1)
-            return mask & free
+        mask = np.zeros((n, n), dtype=bool)
+        mask[y + rows, x + cols] = True
+        return mask & free
 
     raise PlateError("There isn't room in the border for the website. "
                      "Try a bigger plate size, a wider border, or a shorter website name.")
@@ -423,8 +417,8 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
             # A design (stamp holes) means no logo. The website goes in the border.
             free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
             start_mm = min(MAX_BORDER_LABEL_MM, border * BORDER_TEXT_FRACTION)
-            border_label = (_curved_label_in_border(free, sil, outer_mask, res,
-                                                    text_string, start_mm / res)
+            border_label = (_straight_label_in_border(free, sil, outer_mask, res,
+                                                   text_string, start_mm / res)
                             if show_label else None)
             label_px, centre_label = None, None
             num_px = None

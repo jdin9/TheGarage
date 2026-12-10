@@ -39,6 +39,13 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   default, so it won't match OpenSCAD's Liberation Sans exactly.
 - Resolution is in mm per pixel (0.2 quick, 0.1 standard, 0.05 fine). Heights are stored as
   thousandths of a mm, and the mesh volume matches the height map exactly (checked).
+- Border width is adjustable (`border_width` form field, blank = default per size). The
+  website text scales with the border, capped at 20 mm (2 cm).
+- If the design has holes, the logo is not drawn. Only the website goes in the border. With
+  no design, the logo and website sit on the base.
+- The website is straight, unrotated text. It is placed in the flattest spot of the ring (a
+  horizontal box fully inside the ring, with the most clearance from the shape) and shrinks
+  until it fits.
 
 ## Design rules that matter
 - Crop keeps the design at full scale on a 150 mm page. Stretch fits the whole design to the
