@@ -35,7 +35,8 @@ RIM_SAMPLE_MM = 1.0       # spacing of candidate stabilizer starts along each ho
 MAX_VOXEL_LAYERS = 1200   # guard against a huge grid
 
 RESOLUTIONS = {"quick": 0.4, "standard": 0.3}
-TAUBIN_ITERATIONS = 20   # smoothing passes on the cutter surface
+SDF_SMOOTH_PX = 1.5        # smoothing of the distance fields, in pixels
+TAUBIN_ITERATIONS = 150   # smoothing passes on the cutter surface
 BEVEL_CURVE = 1.0          # straight bevel, like the OpenSCAD reference (1 = linear)
 
 
@@ -371,8 +372,8 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
 
     # Smooth signed distances, in mm. d_fill is positive inside the design's cut lines
     # (outline and hole edges). d_sil is positive inside the whole outline, holes included.
-    d_fill = ndimage.gaussian_filter(_signed_distance(fill, res), sigma=0.8)
-    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=0.8)
+    d_fill = ndimage.gaussian_filter(_signed_distance(fill, res), sigma=SDF_SMOOTH_PX)
+    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=SDF_SMOOTH_PX)
 
     total_h = blade_h + grip_h
     nz = int(np.ceil(total_h / res)) + 2
