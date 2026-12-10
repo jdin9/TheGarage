@@ -36,7 +36,7 @@ MAX_VOXEL_LAYERS = 1200   # guard against a huge grid
 
 RESOLUTIONS = {"quick": 0.4, "standard": 0.3}
 SDF_SMOOTH_PX = 1.5        # smoothing of the distance fields, in pixels
-TAUBIN_ITERATIONS = 150   # smoothing passes on the cutter surface
+TAUBIN_ITERATIONS = 20   # smoothing passes on the cutter surface
 BEVEL_CURVE = 1.0          # straight bevel, like the OpenSCAD reference (1 = linear)
 
 
@@ -250,6 +250,32 @@ def _bar_mask(shape, p, q, half_w):
     return d2 <= half_w * half_w
 
 
+def _project_to_surface(verts, volume, res, pad, steps=6):
+    """Move each mesh vertex onto the exact zero level of the smooth distance field.
+
+    Marching cubes puts vertices on grid edges, which is where the stepping comes from. The
+    field itself is smooth, so sliding each vertex along its gradient onto the zero level
+    gives a smooth surface. Triangles and the mesh's topology don't change.
+    """
+    grid = [np.arange(volume.shape[k]) for k in range(3)]
+    grads = np.gradient(volume, res, edge_order=2)
+    # verts are in mm measured from the padded grid's corner minus pad, so convert back.
+    idx = (verts + pad * res) / res
+    x = verts.astype(float).copy()
+
+    def sample(arr, pts_idx):
+        return ndimage.map_coordinates(arr, pts_idx.T, order=3, mode="nearest")
+
+    for _ in range(steps):
+        f = sample(volume, idx)
+        g = np.stack([sample(gr, idx) for gr in grads], axis=1)
+        g2 = np.einsum("ij,ij->i", g, g) + 1e-12
+        move = (f / g2)[:, None] * g
+        x = x - move * res
+        idx = (x + pad * res) / res
+    return x
+
+
 def _taubin_smooth(verts, faces, iterations, lam=0.5, mu=-0.53):
     """Smooth the mesh so the voxel steps flatten out. Taubin smoothing shrinks it very
     little, so the cutter keeps its size and its cut edges."""
@@ -429,6 +455,7 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
     volume += 1e-4
     verts, faces, _, _ = measure.marching_cubes(volume, level=0.0, spacing=(res, res, res))
     verts = verts - pad * res
+    verts = _project_to_surface(verts, volume, res, pad)
     verts = _taubin_smooth(verts, faces, TAUBIN_ITERATIONS)
     # verts are (row, col, z). Image rows run top to bottom, so y runs down the rows.
     tris = verts[faces]
