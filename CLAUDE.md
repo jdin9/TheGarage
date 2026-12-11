@@ -72,7 +72,9 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   the cutter has no holes. Both pieces go in one STL, as separate closed bodies. The stamp
   base sits flush with the blade top, inside the cutter. Extra stabilizers can't be used with
   the stamp. The stamp is a smooth solid (`_stamp_triangles`: smooth distance fields, marching
-  cubes on a 0.2 mm grid), so its edges match the cutter's smoothness. Default raised height is
+  cubes on the grid of the chosen quality, 0.2 or 0.1 mm, with the z grid offset half a step so the
+  flat faces fall between grid levels; otherwise the raised edges come out stair-stepped). Standard
+  stamps are large: about 127 MB for the face test, 41 MB at quick. Default raised height is
   2 mm. Gap to the cutter is about 0.2 to 0.4 mm.
 - PNG designs only for now. The 2D shape is sampled at 0.2 mm (quick) or 0.1 mm (standard) per
   pixel. Edges thinner than about 0.3 mm don't hold a clean edge, so `edge` must be at least 0.3.

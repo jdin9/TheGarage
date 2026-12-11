@@ -112,7 +112,7 @@ def _plate_options_from_form(form):
         "clearance": _float(form, "clearance", 0.25),
         "floor_thickness": _float(form, "floor_thickness", 3.0),
         "corner_radius": _float(form, "corner_radius", 5.0),
-        "stamp_height": _float(form, "stamp_height", 2.0),
+        "stamp_height": _float(form, "stamp_height", 1.0),
         "logo_on": _bool(form, "logo_on"),
         "logo_scale": _float(form, "logo_scale", 0.2),
         "logo_number_depth": 0.4,

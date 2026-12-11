@@ -495,31 +495,36 @@ def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h):
     marching cubes, so the outline and the top edges are smooth like the cutter's, and the
     surface is closed with no triangulation of the faces. Returns triangles in mm with the base
     bottom at z = 0 and the base top at z = floor_h."""
-    spacing = STAMP_MM
-    step = max(1, int(round(spacing / res)))
+    # The stamp uses the same grid as the cutter's quality (res), so its edges are as smooth.
+    spacing = res
     sig = SDF_SMOOTH_MM / res
-    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=sig)
-    d_hole = ndimage.gaussian_filter(_signed_distance(holes, res), sigma=sig)
-    # Work on the stamp's own grid (STAMP_MM), with a margin so the surface closes inside it.
+    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=sig).astype(np.float32)
+    d_hole = ndimage.gaussian_filter(_signed_distance(holes, res), sigma=sig).astype(np.float32)
+    # Work on the stamp's own grid, with a margin so the surface closes inside it.
     ys, xs = np.nonzero(sil)
     m = int(np.ceil(1.0 / res))
     r0, r1 = max(ys.min() - m, 0), min(ys.max() + m + 1, n)
     c0, c1 = max(xs.min() - m, 0), min(xs.max() + m + 1, n)
-    A = -d_sil[r0:r1:step, c0:c1:step] * 1.0
-    Ah = -d_hole[r0:r1:step, c0:c1:step] * 1.0
+    A = -d_sil[r0:r1, c0:c1]
+    Ah = -d_hole[r0:r1, c0:c1]
+    del d_sil, d_hole
     # Fields are in mm, negative inside the solid.
-    zs = np.arange(0.0, floor_h + stamp_h + spacing / 2, spacing)
+    # The z grid is offset by half a step, so the flat faces (z = 0, floor_h, top) never sit exactly
+    # on a grid level. Marching cubes then places them exactly and the raised edges stay smooth.
     top = floor_h + stamp_h
+    k_max = int(np.ceil(top / spacing)) + 1
+    zs = ((np.arange(-1, k_max) + 0.5) * spacing).astype(np.float32)
     Z = zs[None, None, :]
-    base_f = np.maximum(np.maximum(A[:, :, None], -Z), Z - floor_h)
+    F = np.maximum(np.maximum(A[:, :, None], -Z), Z - floor_h)
     raised_f = np.maximum(np.maximum(Ah[:, :, None], floor_h - Z), Z - top)
-    F = np.minimum(base_f, raised_f).astype(np.float32)
-    del base_f, raised_f
+    np.minimum(F, raised_f, out=F)
+    del raised_f
     if not (F < 0).any():
         raise PlateError("The stamp came out empty. Check the design has a solid shape.")
     verts, faces, _, _ = measure.marching_cubes(F, level=-1e-4,
                                                 spacing=(spacing, spacing, spacing))
-    rows, cols, z = verts[:, 0], verts[:, 1], verts[:, 2]
+    rows, cols = verts[:, 0], verts[:, 1]
+    z = verts[:, 2] - spacing / 2   # grid index 0 is at z = zs[0] = -spacing / 2
     x = (c0 * res + cols) - n * res / 2
     y = n * res / 2 - (r0 * res + rows)
     pts = np.stack([x, y, z], axis=1)
