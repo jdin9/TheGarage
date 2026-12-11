@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The Garage: letter and number stamps</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header>
+    <h1><a href="index.html">The Garage</a> / Letter and number stamps</h1>
+    <p>Type your letters, pick a font, and get interlocking blocks. Each one has the letter on
+      its stamp face, the letter engraved on top, and a small logo on each side.</p>
+  </header>
+
+  <main>
+    <form id="controls">
+      <fieldset>
+        <legend>Letters</legend>
+        <label>Which characters
+          <select name="letter_set">
+            <option value="Custom" selected>Custom (type your own)</option>
+            <option value="Uppercase">Uppercase A to Z</option>
+            <option value="Lowercase">Lowercase a to z</option>
+            <option value="Numbers">Numbers 0 to 9</option>
+            <option value="Symbols">Symbols</option>
+          </select>
+        </label>
+        <label>Custom text <input type="text" name="custom_text" value="ABC" maxlength="60"></label>
+        <p class="hint">Repeat a letter for extra copies, for example EEE. Spaces are skipped.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Font</legend>
+        <label>Typeface
+          <select name="font" id="font">
+            <option value="Poppins Bold" selected>Poppins Bold</option>
+            <option value="Tinos Bold">Tinos Bold</option>
+            <option value="Great Vibes">Great Vibes (script)</option>
+            <option value="Bungee">Bungee</option>
+            <option value="Sigmar One">Sigmar One</option>
+            <option value="Sancreek">Sancreek</option>
+            <option value="Pirata One">Pirata One</option>
+            <option value="__upload__">Use my own font (.ttf or .otf)</option>
+          </select>
+        </label>
+        <label class="file" id="font-file-row" hidden>
+          <span>Font file</span>
+          <input type="file" id="font_file" name="font_file" accept=".ttf,.otf">
+        </label>
+        <p class="hint">Google Fonts downloads and fonts you own work. Use only fonts you are
+          allowed to use for this, and keep the file under 10 MB.</p>
+        <label>Space between letters (mm) <input type="number" name="letter_gap" value="0" min="0" max="10" step="0.5"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Size (mm)</legend>
+        <div class="grid">
+          <label>Capital letter height <input type="number" name="size" value="7" min="3" max="15" step="0.5"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Fit (mm)</legend>
+        <div class="grid">
+          <label>Clearance on each side of the tab <input type="number" name="gap" value="0.08" min="0" max="0.3" step="0.01"></label>
+          <label>Clearance at the tip and ends <input type="number" name="end_gap" value="0.25" min="0" max="0.6" step="0.05"></label>
+          <label>Corner chamfer <input type="number" name="chamfer" value="0" min="0" max="0.6" step="0.05"></label>
+          <label>Tab slope
+            <select name="tab_slope">
+              <option value="0" selected>Flat (no supports)</option>
+              <option value="30">Gentle (30 degrees)</option>
+              <option value="45">Medium (45 degrees)</option>
+              <option value="60">Steep (60 degrees)</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Layout</legend>
+        <div class="segmented">
+          <label><input type="radio" name="view" value="Print plate" checked> Print plate</label>
+          <label><input type="radio" name="view" value="Assembled"> Assembled row</label>
+        </div>
+        <p class="hint">Print plate turns the blocks so the top face sits on the bed and the letter
+          faces up. Assembled lays them out in a row, the way you use them.</p>
+        <div class="grid">
+          <label>Row width on the plate (mm) <input type="number" name="plate_width" value="240" min="20" step="5"></label>
+          <label>Space between blocks (mm) <input type="number" name="spacing" value="4" min="0" step="0.5"></label>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Details</legend>
+        <label class="toggle"><input type="checkbox" name="top_label" checked> Engrave the letter on the top face</label>
+        <label class="toggle"><input type="checkbox" name="side_logo" checked> Logo on both side walls</label>
+        <label>Dome smoothness <input type="number" name="dome_steps" value="24" min="8" max="48" step="2"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Detail</legend>
+        <div class="segmented">
+          <label><input type="radio" name="quality" value="quick"> Quick</label>
+          <label><input type="radio" name="quality" value="standard" checked> Standard</label>
+        </div>
+        <p class="hint">Standard takes longer and makes a bigger file.</p>
+      </fieldset>
+
+      <button type="submit" id="build">Build stamps</button>
+      <p id="status" role="status"></p>
+    </form>
+
+    <section class="preview">
+      <div id="viewer" aria-label="3D preview of the letter stamps"></div>
+      <div class="result">
+        <p id="stats" class="hint">Type your letters, choose a font, and press Build stamps.</p>
+        <a id="download" class="button" hidden>Download STL</a>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="stamps.js"></script>
+</body>
+</html>

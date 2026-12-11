@@ -14,6 +14,9 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   `output_name(...)` builds the download filename. Edit this when you add roller options.
 - `plate/press.py`: the plate press builder, a Python port of the OpenSCAD PlatePress file.
   It builds a height map and turns it into a closed mesh (no OpenSCAD needed).
+- `stamps/builder.py`: the letter and number stamp builder (`build_stamps_stl`), a port of the
+  OpenSCAD file. `stamps/fonts.py` loads the preloaded fonts (`fonts.json`, made by
+  `stamps/convert_fonts.py` from the OpenSCAD font data) and uploaded .ttf/.otf files.
 - `cutter/cookie.py`: the cookie cutter builder (`build_cutter_stl`). It reads the design with
   the plate press's loader, builds smooth 2D outlines layer by layer, and joins them into walls
   and caps (no voxels, no marching cubes).
@@ -111,5 +114,6 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 - Plate press mesher: rectangles are fan-triangulated from their centres, edges are split at
   shared corners, and checkerboard or three-height corners are levelled (`_remove_pinches`,
   at most one pixel). Closed on all tested plates.
-- Planned: cookie cutter builder and interlocking letter/number stamp builder (home page
-  placeholders).
+- Letter and number stamps: built and on the home page. Uploaded fonts are traced with PIL and
+  scikit-image, so the font must be a .ttf or .otf of at most 10 MB. Font licences are the
+  user's responsibility (the page says so). Standard blocks are about 6 MB each.
