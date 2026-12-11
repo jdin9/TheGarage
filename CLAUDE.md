@@ -6,6 +6,14 @@ PNG design, picks options in the browser, previews the roller in 3D, and downloa
 print. The roller is 40 mm across, with a hollow core. The design wraps once around it.
 
 ## Layout
+- `garage_auth.py`: sign-in shared with The Mudroom (same Supabase accounts). `/auth/start` sends
+  people to The Mudroom's `/auth/handoff` with a random state kept in The Garage's own cookie
+  (`garage_session`); `/auth/callback` swaps the one-time code + state for the user with the
+  Supabase function `redeem_login_handoff` (secret key, server only). A gate on every request:
+  signed out → sign in (API: 401), not allowed yet → "Coming soon" (`GARAGE_OPEN_TO`, default
+  admins). Off when `SUPABASE_URL` is unset (local use), but refuses to run open on Railway.
+  The cookie is never shared with the Shopify store on 4pottery.ca. `static/account.js` shows who
+  is signed in in the menu.
 - `app.py`: Flask server. `GET /` is the home page. `POST /api/render` builds a roller STL,
   `POST /api/plate` builds a plate press STL.
 - `roller/svg_to_roller.py`: the original command-line script, copied unchanged. The
@@ -103,7 +111,12 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 - The Python code needs `svgelements` for SVG input (it is in requirements.txt). PNG input works without it.
 
 ## Open items
-- Hosting: the STL for a large roller is about 35 MB. A serverless host with a small response
+- Hosting: going on Railway at garage.4pottery.ca (whole Flask app, Procfile).
+- Selling (planned): the preview must look exactly like the real file but must not be the
+  printable file; the real file is built and released only once paid. Checkout goes through the
+  Shopify cart (Basic plan, store at 4pottery.ca). A per-design commercial licence lets people sell
+  the tools they make from the files (not needed to sell pottery made with them).
+- Old hosting note: the STL for a large roller is about 35 MB. A serverless host with a small response
   limit (for example Vercel's 4.5 MB function response limit) cannot return it directly.
   Either host the Flask app on a server that doesn't have that limit, or change the app to
   store results in object storage and return a link.

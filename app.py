@@ -16,6 +16,7 @@ from stamps.builder import StampError, build_stamps_stl, output_name as stamps_o
 from stamps.fonts import UPLOAD_MAX_BYTES, FontError
 from plate.press import PlateError, build_plate_stl, output_name as plate_output_name
 from roller.service import ValidationError, build_stl, output_name
+import garage_auth
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")
@@ -23,6 +24,7 @@ ALLOWED_EXTENSIONS = {".svg", ".png"}
 
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB upload limit
+garage_auth.setup(app)  # sign-in through The Mudroom (see garage_auth.py)
 
 
 def _float(form, name, default):

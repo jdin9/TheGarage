@@ -419,6 +419,9 @@ button, .button { font-family: var(--font-sans); }
 }
 .menu-list a { display: block; padding: 0.5rem 0.75rem; border-radius: var(--radius-input); color: var(--foreground); }
 .menu-list a:hover { background: var(--background); }
+.menu-who { margin: 0.25rem 0 0; padding: 0.5rem 0.75rem 0.25rem; border-top: 1px solid var(--line, #e5e0d6); font-size: 0.85rem; color: var(--muted, #6b6b6b); }
+.menu-signout { display: block; width: 100%; text-align: left; padding: 0.5rem 0.75rem; border: 0; border-radius: var(--radius-input); background: none; font: inherit; color: var(--foreground); cursor: pointer; }
+.menu-signout:hover { background: var(--background); }
 
 /* Content column and page heading */
 main, .page-head, .site-footer { max-width: var(--max-width); margin-left: auto; margin-right: auto; }
