@@ -61,7 +61,7 @@ export function createViewer(container) {
       const box = new THREE.Box3().setFromObject(currentMesh);
       const size = box.getSize(new THREE.Vector3());
       const span = Math.max(size.x, size.y, size.z);
-      camera.position.set(0, span * 0.35, span * 2.2);
+      camera.position.set(0, span * 1.3, span * 1.1);
       controls.target.set(0, 0, 0);
       controls.update();
     });
