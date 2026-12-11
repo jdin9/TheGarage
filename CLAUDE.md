@@ -76,6 +76,10 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   flat faces fall between grid levels; otherwise the raised edges come out stair-stepped). Standard
   stamps are large: about 127 MB for the face test, 41 MB at quick. Default raised height is
   2 mm. Gap to the cutter is about 0.2 to 0.4 mm.
+- Print orientation (cutter and stamp): the cutter's top (grip) lies on the build plate, so the
+  blade edge points up. The stamp keeps its own frame (base bottom at z = 0, raised shapes up), so
+  its base is flush with the cutter's top on the plate. The logo ("4" and "POTTERY") is cut 0.2 mm
+  deep into the back of the stamp (`BACK_LOGO_MM` 14, mirrored so it reads from below).
 - PNG designs only for now. The 2D shape is sampled at 0.2 mm (quick) or 0.1 mm (standard) per
   pixel. Edges thinner than about 0.3 mm don't hold a clean edge, so `edge` must be at least 0.3.
 

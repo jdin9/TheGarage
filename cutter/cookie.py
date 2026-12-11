@@ -489,7 +489,21 @@ def _fill_pinches(mask):
 STAMP_MM = 0.2   # the stamp's grid size (mm); the surface is interpolated between grid points
 
 
-def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h):
+BACK_LOGO_MM = 14.0       # font size of the "4" on the back of the stamp
+BACK_LOGO_DEPTH = 0.2     # how deep the logo is cut into the back (mm), shallow
+
+
+def _back_logo_mask(sil, n, res):
+    """The \"4\" and \"POTTERY\" logo, centred on the stamp's balance point, mirrored so it reads
+    correctly when the back of the stamp is seen from below."""
+    ys, xs = np.nonzero(sil)
+    centre = (xs.mean(), ys.mean())
+    size = BACK_LOGO_MM / res
+    mask = press._text_mask(n, "4", centre, size) | press._text_mask(n, "POTTERY", centre, size * 0.2)
+    return mask[:, ::-1]
+
+
+def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h, back_mask=None):
     """The stamp, as a smooth solid: a base plate over the design outline, with the design's
     inner shapes (its holes) raised on top. Built from smooth distance fields and extracted with
     marching cubes, so the outline and the top edges are smooth like the cutter's, and the
@@ -519,6 +533,12 @@ def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h):
     raised_f = np.maximum(np.maximum(Ah[:, :, None], floor_h - Z), Z - top)
     np.minimum(F, raised_f, out=F)
     del raised_f
+    if back_mask is not None:
+        # Cut the logo into the back (z = 0 side): empty where inside the logo and above z = 0,
+        # up to BACK_LOGO_DEPTH.
+        logo_sdf = -ndimage.gaussian_filter(_signed_distance(back_mask, res), sigma=sig)
+        carve = np.minimum(-logo_sdf[r0:r1, c0:c1, None], BACK_LOGO_DEPTH - Z)
+        np.maximum(F, carve.astype(np.float32), out=F)
     if not (F < 0).any():
         raise PlateError("The stamp came out empty. Check the design has a solid shape.")
     verts, faces, _, _ = measure.marching_cubes(F, level=-1e-4,
@@ -658,6 +678,11 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
             tris.append(_fan(pts, stab_z0, down=True))
             tris.append(_fan(pts, total_h, down=False))
 
+    # Print orientation: the cutter's top (grip) lies on the build plate, so the blade edge
+    # points up. This mirrors z, so the triangle winding is reversed to keep normals outward.
+    tris = [np.stack([t[..., 0], t[..., 1], total_h - t[..., 2]], axis=-1)[:, ::-1, :]
+            for t in tris if len(t)]
+
     stamp_count = 0
     if stamp:
         # Normal: the holes are raised. Inverse: the solid parts of the design are raised and
@@ -665,9 +690,11 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
         raised = (stamp_sil & ~stamp_holes) if stamp_invert else stamp_holes
         if not raised.any():
             raise PlateError("Nothing to raise on the stamp. Try the normal stamp instead.")
+        # The stamp keeps its own frame: base bottom at z = 0, raised shapes up. In print
+        # orientation its base sits flush with the cutter's top, on the build plate.
         stamp_tris = _stamp_triangles(stamp_sil, raised, res, n,
-                                      floor_h=stamp_floor, stamp_h=stamp_height)
-        stamp_tris[..., 2] += blade_h - stamp_floor
+                                      floor_h=stamp_floor, stamp_h=stamp_height,
+                                      back_mask=_back_logo_mask(stamp_sil, n, res))
         tris.append(stamp_tris)
         stamp_count = int(len(stamp_tris))
 
