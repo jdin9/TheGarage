@@ -489,7 +489,7 @@ def _fill_pinches(mask):
 STAMP_MM = 0.2   # the stamp's grid size (mm); the surface is interpolated between grid points
 
 
-BACK_LOGO_MM = 14.0       # font size of the "4" on the back of the stamp
+BACK_LOGO_MM = 22.0       # font size of the "4" on the back of the stamp
 BACK_LOGO_DEPTH = 0.2     # how deep the logo is cut into the back (mm), shallow
 
 
