@@ -33,6 +33,7 @@ CHARSETS = {
     "Uppercase": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
     "Lowercase": "abcdefghijklmnopqrstuvwxyz",
     "Numbers": "0123456789",
+    "Letters and numbers": "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
     "Symbols": ".,?!/–:;$",
 }
 
@@ -365,5 +366,5 @@ def output_name(font_name, *, text, blocks, size, view, quality, tab_slope):
     slug = re.sub(r"[^A-Za-z0-9]+", "-", font_name).strip("-") or "font"
     letters = re.sub(r"[^A-Za-z0-9]", "", text)[:12] or "set"
     view_part = "assembled" if view == "Assembled" else "plate"
-    return (f"stamps_{slug}_{letters}_{blocks}blocks_{size:g}mm_{view_part}_"
+    return (f"alphabet_stamps_{slug}_{letters}_{blocks}blocks_{size:g}mm_{view_part}_"
             f"{quality}_slope{tab_slope}.stl")

@@ -269,8 +269,10 @@ def render_stamps():
     except Exception as exc:
         return jsonify(error=f"Could not build the stamps: {exc}"), 500
 
+    set_label = {"Uppercase": "AZ", "Lowercase": "az", "Numbers": "09",
+                 "Letters and numbers": "AZ09", "Symbols": "symbols"}
     name = stamps_output_name(font.name, text=options["custom_text"] if options["letter_set"] == "Custom"
-                              else options["letter_set"], blocks=stats["blocks"],
+                              else set_label.get(options["letter_set"], "set"), blocks=stats["blocks"],
                               size=options["size"], view=options["view"],
                               quality=options["quality"], tab_slope=options["tab_slope"])
     response = send_file(out_path, mimetype="model/stl", as_attachment=True, download_name=name)
