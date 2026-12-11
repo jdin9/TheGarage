@@ -592,6 +592,7 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
         "stamp_area_mm2": round(float(holes.sum()) * res * res, 1),
         "logo": bool(logo_on and not has_design),
         "label": bool(text_on and text_string),
+        "label_cut": bool(label_depth.any()),
         "placement": placement,
         "border_mm": border,
     }
