@@ -17,6 +17,9 @@ from stamps.fonts import UPLOAD_MAX_BYTES, FontError
 from plate.press import PlateError, build_plate_stl, output_name as plate_output_name
 from roller.service import ValidationError, build_stl, output_name
 import garage_auth
+import logging
+
+logging.basicConfig(level=logging.INFO)
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 STATIC_DIR = os.path.join(BASE_DIR, "static")

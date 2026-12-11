@@ -19,6 +19,7 @@ unless it's on Railway, where it refuses to run open.
 """
 
 import json
+import logging
 import os
 import secrets
 import time
@@ -42,6 +43,7 @@ PUBLIC = {"/style.css", "/logo.png", "/favicon.png", "/apple-touch-icon.png", "/
 RECHECK_SECONDS = 600
 
 bp = Blueprint("auth", __name__)
+log = logging.getLogger("garage.auth")
 
 
 def setup(app):
@@ -67,16 +69,25 @@ def _local():
 
 def _supabase(path, body=None):
     """Calls Supabase's API with the secret key. Returns parsed JSON, or None."""
+    headers = {"apikey": SECRET, "Content-Type": "application/json", "Accept": "application/json"}
+    if SECRET.startswith("eyJ"):
+        # An older service_role key (a JWT) also goes in Authorization. The newer
+        # sb_secret_ keys go in apikey only.
+        headers["Authorization"] = f"Bearer {SECRET}"
     req = urllib.request.Request(
         f"{SUPABASE_URL}{path}",
         data=json.dumps(body).encode() if body is not None else None,
         method="POST" if body is not None else "GET",
-        headers={"apikey": SECRET, "Authorization": f"Bearer {SECRET}", "Content-Type": "application/json", "Accept": "application/json"},
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(req, timeout=10) as res:
             return json.loads(res.read() or b"null")
-    except (urllib.error.URLError, ValueError, TimeoutError):
+    except urllib.error.HTTPError as e:
+        log.error("Supabase %s %s: %s", path.split("?")[0], e.code, e.read()[:300].decode(errors="replace"))
+        return None
+    except (urllib.error.URLError, ValueError, TimeoutError) as e:
+        log.error("Supabase %s: %s", path.split("?")[0], e)
         return None
 
 
@@ -162,20 +173,38 @@ def callback():
     state = session.pop("handoff_state", None)
     code = request.args.get("code", "")
     nxt = _safe_next(request.args.get("next"))
-    user_id = state and code and _supabase("/rest/v1/rpc/redeem_login_handoff", {"p_app": "garage", "p_code": code, "p_state": state})
-    user = _who(user_id) if isinstance(user_id, str) else None
+    if not state:
+        log.warning("Sign-in: no state cookie (cookie blocked, or SECRET_KEY changed)")
+        return redirect("/auth/failed?why=cookie")
+    user_id = _supabase("/rest/v1/rpc/redeem_login_handoff", {"p_app": "garage", "p_code": code, "p_state": state})
+    if not isinstance(user_id, str):
+        log.warning("Sign-in: code not accepted (%r)", user_id)
+        return redirect("/auth/failed?why=code")
+    user = _who(user_id)
     if not user:
-        return redirect("/auth/failed")
+        log.warning("Sign-in: no profile for %s", user_id)
+        return redirect("/auth/failed?why=profile")
     session.clear()
     session.permanent = True
     session["user"] = user
     return redirect(nxt)
 
 
+REASONS = {
+    "cookie": "cookie",
+    "code": "code not accepted",
+    "profile": "account not found",
+    "handoff": "The Mudroom couldn't make a sign-in code",
+}
+
+
 @bp.get("/auth/failed")
 def failed():
-    return _page("That didn't work", "We couldn't sign you in. It sometimes happens if the page sat open for a while.",
-                 link=("/auth/start", "Try again")), 400
+    why = REASONS.get(request.args.get("why", ""), "")
+    text = "We couldn't sign you in. It sometimes happens if the page sat open for a while."
+    if why:
+        text += f" (Reason: {why}.)"
+    return _page("That didn't work", text, link=("/auth/start", "Try again")), 400
 
 
 @bp.get("/auth/me")
