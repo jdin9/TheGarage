@@ -305,3 +305,177 @@ header h1 a {
   font-size: 0.8rem;
   color: #5a5048;
 }
+
+/* ---- 4 Pottery look -------------------------------------------------------
+   Colours are estimated by eye from the 4 Pottery and Mudroom sites. */
+
+:root {
+  --green-deep: #1f3a2f;
+  --green-button: #2c3e35;
+  --green-text: #3f7a5f;
+  --gold: #b9a96a;
+  --paper: #f5f4ef;
+  --card: #ffffff;
+  --ink: #1d1d1b;
+  --muted: #66665f;
+  --line: #d9d7cd;
+  --radius-card: 16px;
+  --radius-pill: 999px;
+}
+
+body {
+  font-family: "Source Sans 3", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+  font-size: 17px;
+}
+
+/* Brand bar */
+.brand-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.9rem 1.5rem;
+  background: var(--green-deep);
+  color: #f5f4ef;
+  flex-wrap: wrap;
+}
+.brand-bar a { color: inherit; text-decoration: none; }
+
+.logo-box {
+  position: relative;
+  display: inline-block;
+  border: 1px solid #e8e6dc;
+  padding: 0.25rem 0.5rem;
+  line-height: 1;
+}
+.logo-word {
+  font-family: "Merriweather Sans", sans-serif;
+  font-weight: 700;
+  font-size: 0.8rem;
+  letter-spacing: 0.18em;
+}
+.logo-four {
+  position: absolute;
+  left: 52%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-family: "Merriweather Sans", sans-serif;
+  font-weight: 700;
+  font-size: 2.1rem;
+  color: var(--gold);
+  opacity: 0.9;
+  z-index: -1;
+}
+.brand-divider {
+  width: 1px;
+  height: 2rem;
+  background: rgba(245, 244, 239, 0.35);
+}
+.brand-name {
+  font-family: "Merriweather Sans", sans-serif;
+  font-weight: 700;
+  font-size: 1.15rem;
+}
+.brand-nav {
+  margin-left: auto;
+  display: flex;
+  gap: 1.25rem;
+  font-size: 0.98rem;
+}
+.brand-nav a { opacity: 0.85; }
+.brand-nav a:hover { opacity: 1; text-decoration: underline; }
+
+/* Page heading */
+.page-head {
+  padding: 2rem 1.5rem 0.5rem;
+  text-align: left;
+}
+.page-head h1 {
+  font-family: "Merriweather Sans", sans-serif;
+  font-weight: 700;
+  font-size: 2.2rem;
+  margin: 0.2rem 0 0.4rem;
+  color: var(--ink);
+}
+.page-head h1 a { color: inherit; text-decoration: none; }
+.page-head p {
+  margin: 0;
+  color: var(--muted);
+  max-width: 44rem;
+}
+.eyebrow {
+  font-size: 0.8rem !important;
+  letter-spacing: 0.25em;
+  text-transform: uppercase;
+  color: var(--green-text) !important;
+  font-weight: 600;
+}
+.hero { text-align: center; }
+.hero p { margin: 0.5rem auto 0; }
+
+/* Cards on the home page */
+.home {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+a.card, .card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 1.25rem 1.25rem 1.4rem;
+}
+a.card:hover { border-color: var(--green-text); }
+.card h2 {
+  font-family: "Merriweather Sans", sans-serif;
+  font-size: 1.2rem;
+  color: var(--ink);
+}
+.card p { color: var(--muted); }
+
+/* Panels and buttons */
+main {
+  padding-top: 1.25rem;
+}
+fieldset {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+legend {
+  font-family: "Merriweather Sans", sans-serif;
+  color: var(--green-deep);
+}
+button, .button {
+  background: var(--green-button);
+  border-radius: var(--radius-pill);
+  padding: 0.75rem 1.5rem;
+  font-family: "Source Sans 3", sans-serif;
+  font-size: 1.02rem;
+  letter-spacing: 0.01em;
+}
+button:hover, .button:hover { background: var(--green-deep); }
+.button, button.secondary {
+  background: transparent;
+  color: var(--green-deep);
+  border: 1.5px solid var(--green-deep);
+}
+.segmented label {
+  border-radius: var(--radius-pill);
+  border-color: var(--line);
+}
+.segmented label:has(input:checked) {
+  background: var(--green-button);
+  border-color: var(--green-button);
+}
+select, input[type="number"], input[type="text"] {
+  border-radius: 10px;
+  border-color: var(--line);
+  background: #fff;
+}
+.progress { background: rgba(31, 58, 47, 0.12); }
+.progress-bar { background: var(--green-text); }
+#status.error { color: #9b2c2c; }
+.font-tile { border-radius: 12px; border-color: var(--line); }
+.font-tile:hover, .font-tile.selected { border-color: var(--green-deep); }
+.font-tile.selected { box-shadow: inset 0 0 0 1px var(--green-deep); }
+.font-name { color: var(--muted); }
