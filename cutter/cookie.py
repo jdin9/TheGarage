@@ -32,7 +32,7 @@ BRIDGE_ANGLE_STEP = 2.0        # degrees between candidate stabilizer directions
 MIN_BRIDGE_SEPARATION = 60.0   # degrees between the two stabilizers of one design
 MIN_STAB_SEPARATION = 60.0     # degrees between extra stabilizers across a design
 RESOLUTIONS = {"quick": 0.2, "standard": 0.1}   # pixel size of the 2D shape, in mm
-LAYER_MM = 0.25                # height of each stacked layer
+LAYER_MM = 0.125               # height of each stacked layer
 POINT_MM = 0.4                 # spacing of points along each outline
 SDF_SMOOTH_MM = 0.12           # smoothing of the distance fields
 BEVEL_CURVE = 1.0              # 1 = straight bevel, like the OpenSCAD reference
