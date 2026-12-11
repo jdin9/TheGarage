@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>The Garage: interlocking alphabet stamps</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bungee&family=Great+Vibes&family=Pirata+One&family=Poppins:wght@700&family=Sancreek&family=Sigmar+One&family=Tinos:wght@700&display=swap">
   <script type="importmap">
     {
       "imports": {
@@ -41,18 +42,8 @@
 
       <fieldset>
         <legend>Font</legend>
-        <label>Typeface
-          <select name="font" id="font">
-            <option value="Poppins Bold" selected>Poppins Bold</option>
-            <option value="Tinos Bold">Tinos Bold</option>
-            <option value="Great Vibes">Great Vibes (script)</option>
-            <option value="Bungee">Bungee</option>
-            <option value="Sigmar One">Sigmar One</option>
-            <option value="Sancreek">Sancreek</option>
-            <option value="Pirata One">Pirata One</option>
-            <option value="__upload__">Use my own font (.ttf or .otf)</option>
-          </select>
-        </label>
+        <input type="hidden" name="font" id="font" value="Poppins Bold">
+        <div class="font-grid" id="font-grid" role="radiogroup" aria-label="Typeface"></div>
         <label class="file" id="font-file-row" hidden>
           <span>Font file</span>
           <input type="file" id="font_file" name="font_file" accept=".ttf,.otf">
