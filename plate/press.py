@@ -178,28 +178,53 @@ def _rects_to_tris(rects, z_units, res, facing_up):
     return _quads_to_tris(p0, p1, p2, p3, hint)
 
 
+def _remove_pinches(Hq):
+    """Level out the corners where the surface is not a simple step: a checkerboard (two
+    diagonal cells high, the other two low) or three different heights meeting at one corner.
+    Those corners would give an edge shared by more than two faces, so the mesh would not be a
+    valid closed surface. Each affected 2x2 block is raised to its highest level, which moves
+    the surface by at most one pixel."""
+    H = np.asarray(Hq).copy()
+    for _ in range(50):
+        a, b = H[:-1, :-1], H[:-1, 1:]
+        c, d = H[1:, :-1], H[1:, 1:]
+        checker = (a == d) & (b == c) & (a != b)
+        stacked = np.stack([a, b, c, d])
+        many = (stacked.max(axis=0) > stacked.min(axis=0)) & (
+            np.sum(np.sort(stacked, axis=0)[1:] != np.sort(stacked, axis=0)[:-1], axis=0) >= 2)
+        bad = checker | many
+        if not bad.any():
+            break
+        top = stacked.max(axis=0)
+        for dr, dc in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            view = H[dr:dr + bad.shape[0], dc:dc + bad.shape[1]]
+            view[bad] = top[bad]
+    return H
+
+
 def heightmap_to_triangles(Hq, res):
     """Convert a height map (integers in UNIT steps, rows = y, cols = x) into a closed mesh.
 
+    Faces are merged into rectangles to keep the file small. Where a rectangle's edge meets
+    a corner of a neighbouring face, the edge is split at that corner, and each rectangle is
+    fan-triangulated from its own corners. That way every edge is shared by exactly two
+    triangles, so the mesh has no gaps (T-junctions) for the slicer to repair.
+
     Returns an (F, 3, 3) array of triangle corners in mm."""
-    tris = []
+    Hq = _remove_pinches(np.asarray(Hq))
+    quads = []   # each: ((x, y, z) x 4 in integer grid units, facing_sign_vector (3,))
 
     # Top faces: one set of rectangles per height level.
-    top_rects, top_levels = [], []
     for level in np.unique(Hq):
         if level <= 0:
             continue
         for r0, r1, c0, c1 in _greedy_rects(Hq == level):
-            top_rects.append((r0, r1, c0, c1))
-            top_levels.append(level)
-    if top_rects:
-        tris.append(_rects_to_tris(np.array(top_rects), np.array(top_levels), res, True))
+            quads.append((((c0, r0, level), (c1, r0, level), (c1, r1, level), (c0, r1, level)),
+                          (0, 0, 1)))
 
     # Bottom face: everything that is above the zero plane.
-    bottom = [(r0, r1, c0, c1) for r0, r1, c0, c1 in _greedy_rects(Hq > 0)]
-    if bottom:
-        bottom = np.array(bottom)
-        tris.append(_rects_to_tris(bottom, np.zeros(len(bottom)), res, False))
+    for r0, r1, c0, c1 in _greedy_rects(Hq > 0):
+        quads.append((((c0, r0, 0), (c1, r0, 0), (c1, r1, 0), (c0, r1, 0)), (0, 0, -1)))
 
     # Side walls: wherever a cell is higher than its neighbour.
     P = np.pad(Hq, 1, constant_values=0)
@@ -212,26 +237,75 @@ def heightmap_to_triangles(Hq, res):
     ]
     for B, (dx, dy) in neighbours:
         rr, cc = np.nonzero(C > B)
-        if rr.size == 0:
-            continue
-        za = C[rr, cc].astype(float) * UNIT
-        zb = B[rr, cc].astype(float) * UNIT
-        y0, y1 = rr * res, (rr + 1) * res
-        x0, x1 = cc * res, (cc + 1) * res
-        hint = np.tile([float(dx), float(dy), 0.0], (rr.size, 1))
-        if dx != 0:
-            x = np.where(dx > 0, x1, x0)
-            p0 = np.stack([x, y0, zb], axis=1)
-            p1 = np.stack([x, y1, zb], axis=1)
-            p2 = np.stack([x, y1, za], axis=1)
-            p3 = np.stack([x, y0, za], axis=1)
+        za = C[rr, cc]
+        zb = B[rr, cc]
+        for r, c, a, b in zip(rr.tolist(), cc.tolist(), za.tolist(), zb.tolist()):
+            if dx != 0:
+                x = c + 1 if dx > 0 else c
+                q = ((x, r, b), (x, r + 1, b), (x, r + 1, a), (x, r, a))
+            else:
+                y = r + 1 if dy > 0 else r
+                q = ((c, y, b), (c + 1, y, b), (c + 1, y, a), (c, y, a))
+            quads.append((q, (dx, dy, 0)))
+
+    if not quads:
+        return np.empty((0, 3, 3))
+
+    # Every corner, and for each straight line (the edges all lie on lines), the sorted
+    # positions of the corners that sit on it.
+    lines = {}
+    for q, _ in quads:
+        for x, y, z in q:
+            for key, pos in ((("x", y, z), x), (("y", x, z), y), (("z", x, y), z)):
+                lines.setdefault(key, set()).add(pos)
+    lines = {k: sorted(v) for k, v in lines.items()}
+
+    def edge_points(p, q):
+        """Corners strictly between p and q on their shared line, in order from p to q."""
+        if p[1] == q[1] and p[2] == q[2]:
+            key, a, b = ("x", p[1], p[2]), p[0], q[0]
+        elif p[0] == q[0] and p[2] == q[2]:
+            key, a, b = ("y", p[0], p[2]), p[1], q[1]
         else:
-            y = np.where(dy > 0, (rr + 1) * res, rr * res)
-            p0 = np.stack([x0, y, zb], axis=1)
-            p1 = np.stack([x1, y, zb], axis=1)
-            p2 = np.stack([x1, y, za], axis=1)
-            p3 = np.stack([x0, y, za], axis=1)
-        tris.append(_quads_to_tris(p0, p1, p2, p3, hint))
+            key, a, b = ("z", p[0], p[1]), p[2], q[2]
+        positions = lines[key]
+        lo, hi = min(a, b), max(a, b)
+        between = [v for v in positions if lo < v < hi]
+        if a > b:
+            between.reverse()
+        out = []
+        for v in between:
+            if key[0] == "x":
+                out.append((v, key[1], key[2]))
+            elif key[0] == "y":
+                out.append((key[1], v, key[2]))
+            else:
+                out.append((key[1], key[2], v))
+        return out
+
+    tris = []
+    for q, hint in quads:
+        boundary = []
+        for i in range(4):
+            p, nxt = q[i], q[(i + 1) % 4]
+            boundary.append(p)
+            boundary.extend(edge_points(p, nxt))
+        pts = np.array(boundary, dtype=float) * np.array([res, res, UNIT])
+        hint = np.array(hint, dtype=float)
+        if len(pts) < 3:
+            continue
+        # Fan from the centre of the face. The centre is strictly inside the rectangle, so no
+        # triangle is degenerate, and each boundary edge belongs to exactly one triangle.
+        centre = np.mean(np.array(q, dtype=float) * np.array([res, res, UNIT]), axis=0)
+        m = len(pts)
+        T = np.empty((m, 3, 3))
+        T[:, 0] = centre
+        T[:, 1] = pts
+        T[:, 2] = np.roll(pts, -1, axis=0)
+        n = np.cross(T[0, 1] - T[0, 0], T[0, 2] - T[0, 0])
+        if np.dot(n, hint) < 0:
+            T = T[:, [0, 2, 1]]
+        tris.append(T)
 
     return np.concatenate(tris) if tris else np.empty((0, 3, 3))
 

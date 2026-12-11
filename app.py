@@ -185,7 +185,6 @@ def _cutter_options_from_form(form):
         "stamp": form.get("make", "cutter") == "both",
         "stamp_floor": _float(form, "stamp_floor", 3.0),
         "stamp_height": _float(form, "stamp_height", 1.0),
-        "stamp_rim": _float(form, "stamp_rim", 2.0),
         "clearance": _float(form, "clearance", 0.25),
     }
 

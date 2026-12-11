@@ -489,31 +489,21 @@ def _fill_pinches(mask):
 STAMP_MM = 0.2   # the stamp's pixel size
 
 
-def _stamp_triangles(fill, d_fill, bars, res, n, *, wall, clearance, floor_h, rim_mm,
-                     stamp_h, stab_w):
-    """Stamp that sits inside the cutter: a whole base plate filling the cavity, with a raised
-    inner shape on top. Holes stay open. The base stays below the stabilizer bars and the raised
-    shape is cut around them, so no part touches the cutter or another bar. Returns triangles in
-    mm, base bottom at z = 0 and base top at z = floor_h."""
-    # The stamp is a separate piece, so it is built on a 0.2 mm grid at either quality (this
-    # keeps the file a sensible size). The grid is coarse, so keep a full 0.2 mm of room.
+def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h):
+    """The stamp: a base plate over the whole design outline, with the design's inner shapes
+    (its holes) raised on top. Built on a 0.2 mm grid. Returns triangles in mm, base bottom at
+    z = 0 and base top at z = floor_h."""
     step = max(1, int(round(STAMP_MM / res)))
     res_s = res * step
-    gap = clearance + res_s
-    corridor = np.zeros(fill.shape, dtype=bool)
-    for bar in bars:
-        corridor |= _bar_sdf_mm(fill.shape, bar[0], bar[1], stab_w / (2 * res), res) < gap
-    cavity = d_fill > wall + gap
-    raised_zone = d_fill > wall + gap + rim_mm
-    base = _fill_pinches(cavity[::step, ::step])
-    raised = _fill_pinches((raised_zone & ~corridor)[::step, ::step]) & base
+    base = _fill_pinches(sil[::step, ::step])
+    raised = _fill_pinches(holes[::step, ::step]) & base
     floor_u = int(round(floor_h / press.UNIT))
     top_u = int(round((floor_h + stamp_h) / press.UNIT))
     H = np.zeros(base.shape, dtype=np.int32)
     H[base] = floor_u
     H[raised] = top_u
     if not (H > 0).any():
-        raise PlateError("The stamp came out empty. Try a larger design or a smaller wall.")
+        raise PlateError("The stamp came out empty. Check the design has a solid shape.")
     tris = _pixel_heightmap_triangles(H[::-1], res_s)
     tris[..., 0] -= n * res / 2
     tris[..., 1] -= n * res / 2
@@ -523,11 +513,13 @@ def _stamp_triangles(fill, d_fill, bars, res, n, *, wall, clearance, floor_h, ri
 def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4,
                      blade_h=20.0, bevel_h=6.0, grip_h=5.0, grip_out=3.0,
                      stab_w=3.0, stab_h=2.0, extra_stabilizers=0, quality="standard", mirror=False,
-                     stamp=False, stamp_floor=3.0, stamp_height=1.0, stamp_rim=2.0, clearance=0.25):
+                     stamp=False, stamp_floor=3.0, stamp_height=1.0, clearance=0.25):
     """Write the cookie cutter STL to out_path and return a dict describing it.
 
-    With stamp=True the file also holds the stamp: a separate piece that sits inside the
-    cutter, its base flush with the blade top. It is written as its own bodies (not joined)."""
+    With stamp=True the design becomes a stamp (its outline is the base, its inner shapes are
+    raised on it), and the cutter goes around the outline with a little room (`clearance`). The
+    cutter then has no holes. The stamp sits inside the cutter, base flush with the blade top.
+    Both are written to one file as separate bodies (not joined)."""
     if os.path.splitext(design_path)[1].lower() != ".png":
         raise PlateError("The cookie cutter takes PNG designs for now.")
     res = RESOLUTIONS.get(quality)
@@ -544,6 +536,17 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
     half_mm = target_w / 2 + grip_out + 2.0
     n = int(np.ceil(2 * half_mm / res)) + 4
     sil, fill = press._design_masks(design_path, half_mm, target_w, res, n)
+    if stamp:
+        if extra_stabilizers:
+            raise PlateError("Extra stabilizers can't be used with the stamp. Leave them at 0.")
+        if not sil.any():
+            raise PlateError("Could not find a shape in the design.")
+        stamp_sil = sil.copy()
+        stamp_holes = sil & ~fill
+        # The cutter's cut line sits outside the outline by the room for the stamp, plus a wall.
+        room = (wall + clearance + STAMP_MM) / res
+        sil = ndimage.distance_transform_edt(~sil) <= room
+        fill = sil.copy()
 
     smooth_px = SDF_SMOOTH_MM / res
     d_fill = ndimage.gaussian_filter(_signed_distance(fill, res), sigma=smooth_px)
@@ -630,12 +633,9 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
 
     stamp_count = 0
     if stamp:
-        bars = [(p, q) for p, q in stab_lines]
-        stamp_tris = _stamp_triangles(fill, d_fill, bars, res, n, wall=wall,
-                                      clearance=clearance, floor_h=stamp_floor,
-                                      rim_mm=stamp_rim, stamp_h=stamp_height, stab_w=stab_w)
-        # Base top sits one clearance below the stabilizer bars (which start at blade_h - stab_h).
-        stamp_tris[..., 2] += blade_h - stab_h - clearance - stamp_floor
+        stamp_tris = _stamp_triangles(stamp_sil, stamp_holes, res, n,
+                                      floor_h=stamp_floor, stamp_h=stamp_height)
+        stamp_tris[..., 2] += blade_h - stamp_floor
         tris.append(stamp_tris)
         stamp_count = int(len(stamp_tris))
 
