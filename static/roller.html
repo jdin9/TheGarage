@@ -4,8 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>The Garage: roller builder</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Merriweather+Sans:wght@400;700&family=Source+Sans+3:wght@400;600&display=swap">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;500;600;700&family=Merriweather+Sans:wght@400;700&display=swap">
+  <meta name="theme-color" content="#1a3a2c">
+  <link rel="icon" href="favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="style.css">
   <script type="importmap">
     {
@@ -17,12 +21,13 @@
   </script>
 </head>
 <body>
-  <header class="brand-bar">
-    <div class="brand-inner">
-      <a class="brand-logo" href="index.html" aria-label="The Garage home">
-        <img src="logo.png" alt="4 Pottery">
-      </a>
-      <a class="brand-name" href="index.html">The Garage</a>
+  <header class="site-header">
+    <div class="site-header__inner">
+      <div class="site-header__brand">
+        <a href="https://4pottery.ca" aria-label="4 Pottery"><img class="site-header__logo" src="logo.png" alt="4 Pottery"></a>
+        <span class="site-header__divider" aria-hidden="true"></span>
+        <a class="site-header__wordmark" href="index.html">The Garage</a>
+      </div>
       <nav class="tabs" aria-label="Tools">
         <a href="roller.html" aria-current="page">Texture roller</a>
         <a href="plate.html">Plate press</a>
@@ -124,5 +129,6 @@
   </main>
 
   <script type="module" src="roller.js"></script>
+  <footer class="site-footer">The Garage is part of <a href="https://4pottery.ca">4 Pottery</a>, Toronto.</footer>
 </body>
 </html>
