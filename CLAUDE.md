@@ -15,7 +15,8 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 - `plate/press.py`: the plate press builder, a Python port of the OpenSCAD PlatePress file.
   It builds a height map and turns it into a closed mesh (no OpenSCAD needed).
 - `cutter/cookie.py`: the cookie cutter builder (`build_cutter_stl`). It reads the design with
-  the plate press's loader, builds a voxel solid, and meshes it with marching cubes.
+  the plate press's loader, builds smooth 2D outlines layer by layer, and joins them into walls
+  and caps (no voxels, no marching cubes).
 - `static/index.html`: home page with a card for each tool. Cards for cookie cutter and
   stamps are placeholders.
 - `static/roller.html` + `roller.js`: the texture roller page.
@@ -50,10 +51,12 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   upside down are skipped. It shrinks until it fits.
 
 ## Cookie cutter rules
-- The walls come from smooth signed distance fields, then marching cubes. Each vertex is then
-  projected onto the exact smooth surface (`_project_to_surface`), and Taubin smoothing
-  (`TAUBIN_ITERATIONS`) flattens what's left. Still not as smooth as the OpenSCAD reference;
-  matching that needs a contour-based mesher (see notes in the commit history).
+- Each layer (0.25 mm apart) is a smooth 2D field, and its outlines come from `find_contours`.
+  Outlines are matched to the next layer by distance, resampled to the same point count, and
+  joined with `_stitch`. The top and bottom bands are joined with `_zip_loops`, which pairs each
+  outer outline with its inner edge (`_pair_caps`, mean distance under `max(grip_out, wall, edge)
+  + 2`). Matching by geometry (not by distance from the cut line) is what keeps eyes and mouths
+  from swapping. Closed: heart.stl volume matches within 2%.
 - The blade follows the outline, and holes get their own cut wall too. The inner wall stays at
   `wall` from the cut line. The outer wall bevels in straight to the bottom, so the cutting
   edge (`edge` thick) sits on the inside. This matches the OpenSCAD reference (heart.stl).
@@ -63,8 +66,8 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   runs from the outer wall, through the dough, across the hole, and out the other side. Only lines
   that stay inside the design with their full width are accepted.
 - `extra_stabilizers` (0 to 2) adds bars across the widest part, for designs without holes.
-- PNG designs only for now. Quick is 0.4 mm voxels, standard is 0.3 mm. Edges thinner than about
-  0.3 mm can't be resolved at these sizes, so `edge` must be at least 0.3.
+- PNG designs only for now. The 2D shape is sampled at 0.2 mm (quick) or 0.1 mm (standard) per
+  pixel. Edges thinner than about 0.3 mm don't hold a clean edge, so `edge` must be at least 0.3.
 
 ## Design rules that matter
 - Crop keeps the design at full scale on a 150 mm page. Stretch fits the whole design to the

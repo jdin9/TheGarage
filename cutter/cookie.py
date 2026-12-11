@@ -1,26 +1,26 @@
-"""Cookie cutter builder: turns a design into a cookie cutter STL.
+"""Cookie cutter builder: turns a PNG design into a cookie cutter STL.
 
-This is a Python version of the OpenSCAD cookie cutter files. Everything is worked out on
-a 2D grid at `resolution` mm per pixel, then the solid is turned into a closed mesh with
-marching cubes.
+The cutter is built from smooth outlines, the same way OpenSCAD builds it:
 
-* The blade is a wall that follows the design's outline. It is thin at the sharp bottom
-  edge (`edge`) and slants up to the full `wall` thickness over `bevel_h`. Above that it
-  stays at `wall` until the top of the blade (`blade_h`).
-* The grip sits on top of the blade and sticks out `grip_out` past the outline.
-* Holes in the design are cut-outs too: the wall also follows their edges.
-* Each hole becomes a loose piece of dough, so each one gets stabilizers. A stabilizer is
-  a bar, `stab_w` wide, that runs straight through solid material from the hole's wall to
-  the outer wall. Only directions that really reach the outer wall are accepted, so they
-  always connect. Stabilizers sit in the top `stab_h` of the blade and the grip.
-* Designs with no holes can still get stabilizers (`extra_stabilizers`, 0 to 2). Each one
-  is a bar across the widest part of the cutter, for flimsy shapes.
+* At each height, the blade and grip are described as smooth 2D outlines (from smooth
+  distance fields, traced at sub-pixel accuracy).
+* Each outline is joined to the matching outline one layer up, so the walls are smooth
+  bands of triangles with no voxel steps.
+* The blade follows the outline, and holes get their own cut wall too. The inner wall stays
+  at `wall` from the cut line. The outer wall bevels in toward the bottom, so the cutting
+  edge sits on the inside (as in the OpenSCAD reference).
+* The grip only sticks out past the outside outline. It never covers a hole, so anything
+  stuck in a hole can be poked out.
+* Each hole gets one straight stabilizer: a bar that runs from the outer wall, across the
+  hole, and out the other side. It sits in the top `stab_h` of the blade and grip. Only
+  lines that stay inside the design, with their full width, are accepted.
+* `extra_stabilizers` (0 to 2) adds bars across the widest part of designs without holes.
 """
 
 import os
 
 import numpy as np
-from scipy import ndimage, sparse
+from scipy import ndimage
 from skimage import measure
 
 from plate import press
@@ -28,16 +28,15 @@ from roller import svg_to_roller as core
 
 PlateError = press.PlateError
 
-BRIDGE_ANGLE_STEP = 2.0   # degrees between candidate stabilizer directions
-MIN_BRIDGE_SEPARATION = 60.0   # degrees between the two stabilizers of one hole
+BRIDGE_ANGLE_STEP = 2.0        # degrees between candidate stabilizer directions
+MIN_BRIDGE_SEPARATION = 60.0   # degrees between the two stabilizers of one design
 MIN_STAB_SEPARATION = 60.0     # degrees between extra stabilizers across a design
-RIM_SAMPLE_MM = 1.0       # spacing of candidate stabilizer starts along each hole edge
-MAX_VOXEL_LAYERS = 1200   # guard against a huge grid
-
-RESOLUTIONS = {"quick": 0.4, "standard": 0.3}
-SDF_SMOOTH_PX = 1.5        # smoothing of the distance fields, in pixels
-TAUBIN_ITERATIONS = 20   # smoothing passes on the cutter surface
-BEVEL_CURVE = 1.0          # straight bevel, like the OpenSCAD reference (1 = linear)
+RESOLUTIONS = {"quick": 0.2, "standard": 0.1}   # pixel size of the 2D shape, in mm
+LAYER_MM = 0.25                # height of each stacked layer
+POINT_MM = 0.4                 # spacing of points along each outline
+SDF_SMOOTH_MM = 0.12           # smoothing of the distance fields
+BEVEL_CURVE = 1.0              # 1 = straight bevel, like the OpenSCAD reference
+MAX_LAYERS = 1000
 
 
 def _check_options(target_w, wall, edge, blade_h, bevel_h, grip_h, grip_out,
@@ -53,21 +52,164 @@ def _check_options(target_w, wall, edge, blade_h, bevel_h, grip_h, grip_out,
     if grip_out < 0:
         raise PlateError("The grip can't stick out by a negative amount.")
     if stab_w <= 0 or not (0 < stab_h <= blade_h):
-        raise PlateError("The stabilizer width must be above 0, and the stabilizer height must fit in the blade.")
+        raise PlateError("The stabilizer width must be above 0, and its height must fit in the blade.")
     if not 0.1 <= resolution <= 0.5:
         raise PlateError("Resolution must be between 0.1 and 0.5 mm.")
 
 
-def _rim_starts(island, res):
-    """Pixels on the edge of an island (a hole piece), spaced about RIM_SAMPLE_MM apart."""
-    edge = island & ~ndimage.binary_erosion(island)
-    rows, cols = np.nonzero(edge)
-    if rows.size == 0:
-        return np.zeros((0, 2))
-    # Spread the candidate starts evenly around the rim, about RIM_SAMPLE_MM apart.
-    wanted = max(8, int(np.ceil(rows.size * res / RIM_SAMPLE_MM)))
-    idx = np.unique(np.linspace(0, rows.size - 1, min(wanted, rows.size)).astype(int))
-    return np.column_stack([rows[idx], cols[idx]]).astype(float)
+def _signed_distance(mask, res):
+    """Signed distance in mm: positive inside the mask, negative outside."""
+    inside = ndimage.distance_transform_edt(mask)
+    outside = ndimage.distance_transform_edt(~mask)
+    return (inside - outside) * res
+
+
+def _blade_thickness(z, edge, wall, bevel_h):
+    """Thickness of the blade wall at height z: `edge` at the sharp bottom, rising to
+    `wall` over bevel_h."""
+    if bevel_h <= 0 or z >= bevel_h:
+        return wall
+    t = max(0.0, z / bevel_h)
+    return edge + (wall - edge) * t ** BEVEL_CURVE
+
+
+def _layer_field(d_fill, d_sil, z, *, edge, wall, bevel_h, blade_h, grip_out, in_grip):
+    """Signed field for one layer: negative inside the solid, positive outside.
+
+    Blade: the wall is between (wall - t) and wall inside the cut lines. Grip: the same
+    wall band, plus a lip that only sticks out past the outside outline."""
+    if not in_grip:
+        t = _blade_thickness(z, edge, wall, bevel_h)
+        return np.maximum((wall - t) - d_fill, d_fill - wall)
+    band = np.maximum(-d_fill, d_fill - wall)
+    lip = np.maximum(d_sil, -d_sil - grip_out)
+    return np.minimum(band, lip)
+
+
+def _resample(points, n):
+    """Resample a closed outline to n points spaced evenly by arc length."""
+    closed = np.vstack([points, points[:1]])
+    seg = np.linalg.norm(np.diff(closed, axis=0), axis=1)
+    cum = np.concatenate([[0.0], np.cumsum(seg)])
+    total = cum[-1]
+    t = np.linspace(0.0, total, n, endpoint=False)
+    x = np.interp(t, cum, closed[:, 0])
+    y = np.interp(t, cum, closed[:, 1])
+    return np.column_stack([x, y])
+
+
+def _perimeter(points):
+    closed = np.vstack([points, points[:1]])
+    return float(np.linalg.norm(np.diff(closed, axis=0), axis=1).sum())
+
+
+def _area_centroid(points):
+    x, y = points[:, 0], points[:, 1]
+    x1, y1 = np.roll(x, -1), np.roll(y, -1)
+    cross = x * y1 - x1 * y
+    area = 0.5 * cross.sum()
+    cx = ((x + x1) * cross).sum() / (6 * area) if abs(area) > 1e-12 else x.mean()
+    cy = ((y + y1) * cross).sum() / (6 * area) if abs(area) > 1e-12 else y.mean()
+    return abs(area), np.array([cx, cy])
+
+
+def _align_loop(reference, outline):
+    """Roll `outline` (any count) so its start and direction match `reference`."""
+    best = None
+    for candidate in (outline, outline[::-1]):
+        j = int(np.argmin(np.linalg.norm(candidate - reference[0], axis=1)))
+        rolled = np.roll(candidate, -j, axis=0)
+        cost = float(np.linalg.norm(rolled[:min(len(rolled), len(reference))]
+                                    - reference[:min(len(rolled), len(reference))], axis=1).sum())
+        if best is None or cost < best[0]:
+            best = (cost, rolled)
+    return best[1]
+
+
+def _align(reference, outline):
+    """Resample `outline` to the same count as `reference`, and pick the start point and
+    direction that best match it, so consecutive layers join without twisting."""
+    n = len(reference)
+    best = None
+    for candidate in (outline, outline[::-1]):
+        j = int(np.argmin(np.linalg.norm(candidate - reference[0], axis=1)))
+        rolled = np.roll(candidate, -j, axis=0)
+        cost = float(np.linalg.norm(rolled - reference, axis=1).sum())
+        if best is None or cost < best[0]:
+            best = (cost, rolled)
+    return best[1]
+
+
+def _stitch(p_pts, p_z, q_pts, q_z, outward):
+    """Triangles joining two outlines with the same count of points.
+
+    `outward(points3d)` returns the wanted outward direction at each triangle centre. The
+    whole stitch is flipped if its triangles face the wrong way."""
+    n = len(p_pts)
+    P = np.column_stack([p_pts, np.full(n, p_z)])
+    Q = np.column_stack([q_pts, np.full(n, q_z)])
+    P1 = np.roll(P, -1, axis=0)
+    Q1 = np.roll(Q, -1, axis=0)
+    t1 = np.stack([P, P1, Q1], axis=1)
+    t2 = np.stack([P, Q1, Q], axis=1)
+    tris = np.concatenate([t1, t2], axis=0)
+    normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    area = np.linalg.norm(normal, axis=1)
+    keep = area > 1e-9
+    tris, normal = tris[keep], normal[keep] / area[keep, None]
+    if len(tris) == 0:
+        return tris
+    centre = tris.mean(axis=1)
+    want = outward(centre)
+    if np.sum(np.einsum("ij,ij->i", normal, want)) < 0:
+        tris = tris[:, ::-1, :]
+    return tris
+
+
+def _zip_loops(a, za, b, zb, outward):
+    """Triangles joining two closed outlines that may have different point counts. Both
+    walk around in the same direction, and each step advances whichever outline is behind
+    by arc length, so the join stays even."""
+    na, nb = len(a), len(b)
+    A = np.column_stack([a, np.full(na, za)])
+    B = np.column_stack([b, np.full(nb, zb)])
+    ta = np.arange(na + 1) / na
+    tb = np.arange(nb + 1) / nb
+    tris = []
+    i = j = 0
+    while i < na or j < nb:
+        advance_a = j >= nb or (i < na and ta[i + 1] <= tb[j + 1])
+        if advance_a:
+            tris.append((A[i % na], A[(i + 1) % na], B[j % nb]))
+            i += 1
+        else:
+            tris.append((A[i % na], B[(j + 1) % nb], B[j % nb]))
+            j += 1
+    arr = np.array(tris, dtype=float)
+    keep = np.linalg.norm(np.cross(arr[:, 1] - arr[:, 0], arr[:, 2] - arr[:, 0]), axis=1) > 1e-9
+    arr = arr[keep]
+    if len(arr) == 0:
+        return arr
+    normal = np.cross(arr[:, 1] - arr[:, 0], arr[:, 2] - arr[:, 0])
+    want = outward(arr.mean(axis=1))
+    if np.sum(np.einsum("ij,ij->i", normal, want)) < 0:
+        arr = arr[:, ::-1, :]
+    return arr
+
+
+def _fan(pts, z, down):
+    """Flat cap for a convex-ish outline: a fan from its centre, facing down or up."""
+    _, c = _area_centroid(pts)
+    n = len(pts)
+    C = np.array([c[0], c[1], z])
+    P = np.column_stack([pts, np.full(n, z)])
+    P1 = np.roll(P, -1, axis=0)
+    tris = np.stack([np.repeat(C[None, :], n, axis=0), P, P1], axis=1)
+    normal = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    want = np.array([0.0, 0.0, -1.0 if down else 1.0])
+    if np.sum(normal @ want) < 0:
+        tris = tris[:, ::-1, :]
+    return tris
 
 
 def _find_chord_stabilizers(fill, res, stab_w, count):
@@ -138,190 +280,6 @@ def _find_chord_stabilizers(fill, res, stab_w, count):
     return [(p, q) for _, p, q in chosen]
 
 
-def _find_stabilizers(fill, sil, res, stab_w):
-    """Find stabilizers for each island (hole piece). Returns a list of (p, q) pixel pairs,
-    where p sits on the island's edge and q is on the outer edge of the design."""
-    outside = ~sil
-    holes_region = sil & ~fill
-    labels, count = ndimage.label(holes_region)
-    if count == 0:
-        return []
-    near_outside = ndimage.binary_dilation(outside)
-
-    dirs_deg = np.arange(0.0, 360.0, BRIDGE_ANGLE_STEP)
-    dirs = np.column_stack([np.cos(np.radians(dirs_deg)), np.sin(np.radians(dirs_deg))])
-    # Largest distance worth checking: the whole grid diagonal.
-    max_len = 1.5 * fill.shape[0]
-    step = 0.5                                  # pixels per sample along a ray
-    ts = np.arange(0.0, max_len, step)
-    half_w = stab_w / (2 * res)
-
-    fill_f = fill.astype(np.float32)
-    sil_f = sil.astype(np.float32)
-    outside_f = outside.astype(np.float32)
-
-    def sample(arr, rr, cc):
-        return ndimage.map_coordinates(arr, [rr, cc], order=0, cval=0.0) > 0.5
-
-    result = []
-    for k in range(1, count + 1):
-        island = labels == k
-        # Islands touching the outside are not holes in the design, so skip them.
-        if (island & near_outside).any():
-            continue
-        starts = _rim_starts(island, res)
-        if starts.shape[0] == 0:
-            continue
-
-        candidates = []   # (length, direction angle, start, end)
-        for s in starts:
-            # Rays from this edge pixel, for every direction at once: (ndir, nt).
-            rr = s[0] + np.outer(dirs[:, 1], ts)
-            cc = s[1] + np.outer(dirs[:, 0], ts)
-            in_fill = sample(fill_f, rr, cc)
-            in_outside = sample(outside_f, rr, cc)
-
-            # The ray must enter the fill almost at once (it starts on the hole's edge),
-            # stay in the fill, and then leave the design through its outer edge.
-            enter = np.argmax(in_fill, axis=1)
-            has_enter = in_fill.any(axis=1) & (enter <= int(round(2 / step)))
-            after = np.arange(ts.size)[None, :] >= enter[:, None]
-            leave_mask = after & ~in_fill
-            has_leave = leave_mask.any(axis=1)
-            leave = np.where(has_leave, np.argmax(leave_mask, axis=1), ts.size - 1)
-            # The first pixel out of the fill must be outside the design, not another hole.
-            leave_is_outside = in_outside[np.arange(dirs.shape[0]), leave]
-            ok = has_enter & has_leave & leave_is_outside
-            if not ok.any():
-                continue
-
-            # Check the whole width of the bar: the offset lines must stay in the fill too.
-            for i in np.nonzero(ok)[0]:
-                # Check the bar's full width where it crosses the solid part. The ends sit
-                # on the hole's edge and the outer edge, so skip the part right at each end.
-                skip = int(np.ceil(2 * half_w / step))
-                a_idx = enter[i] + skip
-                b_idx = leave[i] - skip
-                if b_idx <= a_idx:
-                    continue
-                seg = np.arange(a_idx, b_idx + 1)
-                perp = np.array([-dirs[i, 1], dirs[i, 0]])
-                good = True
-                for side in (-half_w, half_w):
-                    pr = s[0] + dirs[i, 1] * ts[seg] + perp[1] * side
-                    pc = s[1] + dirs[i, 0] * ts[seg] + perp[0] * side
-                    if not sample(fill_f, pr, pc).all():
-                        good = False
-                        break
-                if not good:
-                    continue
-                length = ts[leave[i]] - ts[enter[i]]
-                end = np.array([s[0] + dirs[i, 1] * ts[leave[i]], s[1] + dirs[i, 0] * ts[leave[i]]])
-                candidates.append((length, dirs_deg[i], s, end))
-
-        if not candidates:
-            continue
-
-        # Shortest stabilizers first, then take two that are well apart in angle.
-        candidates.sort(key=lambda c: c[0])
-        chosen = []
-        for length, ang, s, end in candidates:
-            if all(min(abs(ang - a) % 360.0, 360.0 - abs(ang - a) % 360.0) >= MIN_BRIDGE_SEPARATION
-                   for a, _, _ in chosen):
-                chosen.append((ang, s, end))
-            if len(chosen) == 2:
-                break
-        for ang, s, end in chosen:
-            result.append((s, end))
-    return result
-
-
-def _bar_mask(shape, p, q, half_w):
-    """Pixels within half_w of the straight line from p to q."""
-    rr, cc = np.mgrid[0:shape[0], 0:shape[1]]
-    pr, pc = p
-    qr, qc = q
-    dr, dc = qr - pr, qc - pc
-    L2 = dr * dr + dc * dc
-    if L2 == 0:
-        return np.zeros(shape, dtype=bool)
-    t = np.clip(((rr - pr) * dr + (cc - pc) * dc) / L2, 0.0, 1.0)
-    d2 = (rr - (pr + t * dr)) ** 2 + (cc - (pc + t * dc)) ** 2
-    return d2 <= half_w * half_w
-
-
-def _project_to_surface(verts, volume, res, pad, steps=6):
-    """Move each mesh vertex onto the exact zero level of the smooth distance field.
-
-    Marching cubes puts vertices on grid edges, which is where the stepping comes from. The
-    field itself is smooth, so sliding each vertex along its gradient onto the zero level
-    gives a smooth surface. Triangles and the mesh's topology don't change.
-    """
-    grid = [np.arange(volume.shape[k]) for k in range(3)]
-    grads = np.gradient(volume, res, edge_order=2)
-    # verts are in mm measured from the padded grid's corner minus pad, so convert back.
-    idx = (verts + pad * res) / res
-    x = verts.astype(float).copy()
-
-    def sample(arr, pts_idx):
-        return ndimage.map_coordinates(arr, pts_idx.T, order=3, mode="nearest")
-
-    for _ in range(steps):
-        f = sample(volume, idx)
-        g = np.stack([sample(gr, idx) for gr in grads], axis=1)
-        g2 = np.einsum("ij,ij->i", g, g) + 1e-12
-        move = (f / g2)[:, None] * g
-        x = x - move * res
-        idx = (x + pad * res) / res
-    return x
-
-
-def _taubin_smooth(verts, faces, iterations, lam=0.5, mu=-0.53):
-    """Smooth the mesh so the voxel steps flatten out. Taubin smoothing shrinks it very
-    little, so the cutter keeps its size and its cut edges."""
-    n = len(verts)
-    rows = np.concatenate([faces[:, 0], faces[:, 1], faces[:, 2], faces[:, 1], faces[:, 2], faces[:, 0]])
-    cols = np.concatenate([faces[:, 1], faces[:, 2], faces[:, 0], faces[:, 0], faces[:, 1], faces[:, 2]])
-    adj = sparse.csr_matrix((np.ones(len(rows)), (rows, cols)), shape=(n, n))
-    adj.data[:] = 1.0
-    deg = np.asarray(adj.sum(axis=1)).ravel()
-    deg[deg == 0] = 1.0
-    x = verts.astype(float)
-    for _ in range(iterations):
-        for step in (lam, mu):
-            lap = (adj @ x) / deg[:, None] - x
-            x = x + step * lap
-    return x
-
-
-def _signed_distance(mask, res):
-    """Signed distance in mm: positive inside the mask, negative outside."""
-    inside = ndimage.distance_transform_edt(mask)
-    outside = ndimage.distance_transform_edt(~mask)
-    return (inside - outside) * res
-
-
-def _blade_thickness(z, edge, wall, bevel_h):
-    """Thickness of the blade wall at height z. It starts at `edge` at the sharp bottom and
-    rises along a curve to `wall`, so the bevel runs smoothly into the cutting edge."""
-    if bevel_h <= 0 or z >= bevel_h:
-        return wall
-    t = max(0.0, z / bevel_h)
-    return edge + (wall - edge) * t ** BEVEL_CURVE
-
-
-def _bar_sdf(shape, p, q, half_w):
-    """Signed distance (mm-ish, in pixels) to the bar from p to q. Negative inside."""
-    rr, cc = np.mgrid[0:shape[0], 0:shape[1]].astype(float)
-    pr, pc = p
-    qr, qc = q
-    dr, dc = qr - pr, qc - pc
-    L2 = dr * dr + dc * dc
-    t = np.clip(((rr - pr) * dr + (cc - pc) * dc) / max(L2, 1e-9), 0.0, 1.0)
-    d = np.sqrt((rr - (pr + t * dr)) ** 2 + (cc - (pc + t * dc)) ** 2)
-    return d - half_w
-
-
 def _island_chord(sil, labels, k, res, stab_w):
     """A straight stabilizer through one hole: it runs from the outer wall, across the
     dough, through the hole, and out the other side to the outer wall. Returns (p, q) or
@@ -379,6 +337,98 @@ def _island_chord(sil, labels, k, res, stab_w):
     return None if best is None else (best[1], best[2])
 
 
+def _contours_of(field, res, n):
+    """Traced outlines of a 2D field, in mm, centred on the grid."""
+    out = []
+    for c in measure.find_contours(field, 0.0):
+        if len(c) < 8:
+            continue
+        x = (c[:, 1] - n / 2) * res
+        y = -(c[:, 0] - n / 2) * res
+        out.append(np.column_stack([x, y]))
+    return out
+
+
+def _outward_from(field, res, n):
+    """Returns a function giving the outward horizontal direction of a field at 3D points."""
+    gr, gc = np.gradient(field)
+
+    def outward(points3d):
+        col = points3d[:, 0] / res + n / 2
+        row = -points3d[:, 1] / res + n / 2
+        dc = ndimage.map_coordinates(gc, [row, col], order=1, mode="nearest")
+        dr = ndimage.map_coordinates(gr, [row, col], order=1, mode="nearest")
+        out = np.zeros_like(points3d)
+        out[:, 0] = dc
+        out[:, 1] = -dr
+        return out
+
+    return outward
+
+
+def _vertical(sign):
+    def want(points3d):
+        v = np.zeros_like(points3d)
+        v[:, 2] = sign
+        return v
+
+    return want
+
+
+def _pair_contours(chains, contours):
+    """Match each active outline to the outline it continues into in the next layer.
+
+    Layers are close together, so each chain pairs with the contour its points are nearest
+    to (mean distance both ways), closest pairs first. Every chain and contour is used
+    exactly once."""
+    cost = []
+    for i, ch in enumerate(chains):
+        a = ch["pts"]
+        for j, c in enumerate(contours):
+            b = _resample(c, 120)
+            d_ab = np.linalg.norm(a[:, None, :] - b[None, :, :], axis=2)
+            cost.append((float(np.mean([d_ab.min(axis=1).mean(), d_ab.min(axis=0).mean()])), i, j))
+    if len(chains) != len(contours):
+        raise PlateError("The cutter's outline count changed between layers. Try a different "
+                         "edge, wall or stabilizer setting.")
+    cost.sort()
+    used_i, used_j, pairs = set(), set(), []
+    for _, i, j in cost:
+        if i in used_i or j in used_j:
+            continue
+        used_i.add(i)
+        used_j.add(j)
+        pairs.append((i, j))
+    return pairs
+
+
+def _pair_caps(points_list, limit_mm):
+    """Pair the two outlines that bound each band of a cap (outer and inner edge of the
+    blade or lip). Two outlines pair by their mean distance to each other, closest first;
+    a pair farther apart than `limit_mm` is never used, so an outer outline never pairs
+    with a hole. Returns (index, index) pairs."""
+    res = []
+    for i in range(len(points_list)):
+        a = _resample(points_list[i], 120)
+        for j in range(i + 1, len(points_list)):
+            b = _resample(points_list[j], 120)
+            d_ab = np.linalg.norm(a[:, None, :] - b[None, :, :], axis=2)
+            mean_d = float(np.mean([d_ab.min(axis=1).mean(), d_ab.min(axis=0).mean()]))
+            if mean_d <= limit_mm:
+                res.append((mean_d, i, j))
+    res.sort()
+    used, pairs = set(), []
+    for _, i, j in res:
+        if i in used or j in used:
+            continue
+        used.update([i, j])
+        pairs.append((i, j))
+    if len(used) != len(points_list):
+        raise PlateError("Could not pair the cutter's outlines at the top or bottom. "
+                         "Try a different edge, wall or grip setting.")
+    return pairs
+
+
 def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4,
                      blade_h=20.0, bevel_h=6.0, grip_h=5.0, grip_out=3.0,
                      stab_w=3.0, stab_h=2.0, extra_stabilizers=0, quality="standard", mirror=False):
@@ -391,97 +441,128 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
     _check_options(target_w, wall, edge, blade_h, bevel_h, grip_h, grip_out,
                    stab_w, stab_h, res)
 
-    # Grid: the design plus room for the grip's outward lip, with a little margin.
+    total_h = blade_h + grip_h
+    n_layers = int(np.ceil(blade_h / LAYER_MM)) + int(np.ceil(grip_h / LAYER_MM)) + 2
+    if n_layers > MAX_LAYERS:
+        raise PlateError("The cutter is too tall for this detail level.")
+
     half_mm = target_w / 2 + grip_out + 2.0
     n = int(np.ceil(2 * half_mm / res)) + 4
     sil, fill = press._design_masks(design_path, half_mm, target_w, res, n)
 
-    # Smooth signed distances, in mm. d_fill is positive inside the design's cut lines
-    # (outline and hole edges). d_sil is positive inside the whole outline, holes included.
-    d_fill = ndimage.gaussian_filter(_signed_distance(fill, res), sigma=SDF_SMOOTH_PX)
-    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=SDF_SMOOTH_PX)
+    smooth_px = SDF_SMOOTH_MM / res
+    d_fill = ndimage.gaussian_filter(_signed_distance(fill, res), sigma=smooth_px)
+    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=smooth_px)
 
-    total_h = blade_h + grip_h
-    nz = int(np.ceil(total_h / res)) + 2
-    if nz > MAX_VOXEL_LAYERS:
-        raise PlateError("The cutter is too tall for this resolution.")
-
-    # Stabilizers: one straight bar per hole (through it, out both sides), plus any extras.
-    labels, count = ndimage.label(sil & ~fill)
+    # Stabilizers: one straight line per hole, plus any extras for designs without holes.
+    labels, holes = ndimage.label(sil & ~fill)
     near_outside = ndimage.binary_dilation(~sil)
-    stab_pairs = []
-    for k in range(1, count + 1):
-        island = labels == k
-        if (island & near_outside).any():
-            continue          # a notch open to the outside is not a hole
+    stab_lines = []
+    for k in range(1, holes + 1):
+        if ((labels == k) & near_outside).any():
+            continue
         pq = _island_chord(sil, labels, k, res, stab_w)
         if pq is not None:
-            stab_pairs.append(pq)
-    stab_pairs += _find_chord_stabilizers(fill, res, stab_w, int(extra_stabilizers))
+            stab_lines.append(pq)
+    stab_lines += _find_chord_stabilizers(fill, res, stab_w, int(extra_stabilizers))
 
-    # Each stabilizer is a bar in the top stab_h of the blade and grip. Its distance field
-    # is smooth, so the marching cubes surface comes out smooth too.
+    # Build the layers: blade from 0 to blade_h, then grip from blade_h to total_h. The
+    # blade top and grip bottom are both at blade_h, which forms the lip's underside.
+    blade_z = np.linspace(0.0, blade_h, int(np.ceil(blade_h / LAYER_MM)) + 1)
+    grip_z = np.linspace(blade_h, total_h, int(np.ceil(grip_h / LAYER_MM)) + 1)
+    layers = [(z, False) for z in blade_z] + [(z, True) for z in grip_z]
+
+    tris = []
+    chains = []
+    bottom_chains = None
+    prev_z = None
+    prev_field = None
+    for idx, (z, in_grip) in enumerate(layers):
+        field = _layer_field(d_fill, d_sil, z, edge=edge, wall=wall, bevel_h=bevel_h,
+                             blade_h=blade_h, grip_out=grip_out, in_grip=in_grip)
+        contours = _contours_of(field, res, n)
+        if not contours:
+            raise PlateError("The cutter outline came out empty at height %.2f mm." % z)
+        outward = _outward_from(field, res, n)
+        if not chains:
+            chains = []
+            for c in contours:
+                N = max(16, int(round(_perimeter(c) / POINT_MM)))
+                pts = _resample(c, N)
+                chains.append({"pts": pts, "z": z, "start": pts.copy()})
+            bottom_chains = [ch["start"] for ch in chains]
+            prev_z, prev_field = z, field
+            continue
+
+        pairs = _pair_contours(chains, contours)
+        next_chains = []
+        for i, j in pairs:
+            ch = chains[i]
+            N = len(ch["pts"])
+            new_pts = _align(ch["pts"], _resample(contours[j], N))
+            tris.append(_stitch(ch["pts"], ch["z"], new_pts, z, outward))
+            next_chains.append({"pts": new_pts, "z": z, "start": ch["start"]})
+        chains = next_chains
+        prev_z, prev_field = z, field
+
+    # Bottom cap joins each outer outline to its inner outline; the top cap does the same.
+    cap_limit = max(grip_out, wall, edge) + 2.0
+    bottom_pairs = _pair_caps(bottom_chains, cap_limit)
+    for i, j in bottom_pairs:
+        a, b = bottom_chains[i], bottom_chains[j]
+        b = _align_loop(a, b)
+        tris.append(_zip_loops(a, 0.0, b, 0.0, _vertical(-1.0)))
+
+    top_pairs = _pair_caps([ch["pts"] for ch in chains], cap_limit)
+    for i, j in top_pairs:
+        a, b = chains[i]["pts"], chains[j]["pts"]
+        b = _align_loop(a, b)
+        tris.append(_zip_loops(a, total_h, b, total_h, _vertical(1.0)))
+
+    # Stabilizers: each line is a bar from the outer wall, across the hole, to the other side.
     stab_z0 = blade_h - stab_h
-    stab_sdf = np.full((n, n), np.inf, dtype=np.float32)
-    for p, q in stab_pairs:
-        stab_sdf = np.minimum(stab_sdf, _bar_sdf((n, n), p, q, stab_w / (2 * res)) * res)
+    for p, q in stab_lines:
+        bar_sdf = _bar_sdf_mm(sil.shape, p, q, stab_w / (2 * res), res)
+        region = np.maximum(bar_sdf, -d_sil)
+        outs = _outward_from(region, res, n)
+        loops = _contours_of(region, res, n)
+        for loop in loops:
+            N = max(16, int(round(_perimeter(loop) / POINT_MM)))
+            pts = _resample(loop, N)
+            tris.append(_stitch(pts, stab_z0, pts, total_h, outs))
+            tris.append(_fan(pts, stab_z0, down=True))
+            tris.append(_fan(pts, total_h, down=False))
 
-    pad = 2
-    volume = np.full((n + 2 * pad, n + 2 * pad, nz + 2 * pad), 1.0, dtype=np.float32)
-    for k in range(nz):
-        z = k * res
-        if z > total_h:
-            break
-        # Blade band: the inner wall stays at `wall` from the cut line. The outer wall
-        # bevels in toward the bottom, so the sharp cutting edge is on the inside.
-        t = _blade_thickness(min(z, blade_h), edge, wall, bevel_h)
-        band = np.maximum((wall - t) - d_fill, d_fill - wall)
-        if z <= blade_h:
-            layer = band
-        else:
-            # Grip: the same wall band, plus a lip that only sticks out past the outline.
-            lip = np.maximum(d_sil, -d_sil - grip_out)
-            layer = np.minimum(np.maximum(-d_fill, d_fill - wall), lip)
-        if stab_pairs and z >= stab_z0:
-            # Only inside the top stab_h: below stab_z0 the bar is cut off by the height term.
-            layer = np.minimum(layer, np.maximum(stab_sdf, stab_z0 - z))
-        volume[pad:-pad, pad:-pad, k + pad] = layer
-
-    if not (volume < 0).any():
+    tris = [t for t in tris if len(t)]
+    if not tris:
         raise PlateError("The cutter came out empty.")
-
-    # Nudge the level off exact zeros, so marching cubes never meets a corner exactly on the
-    # surface (that makes degenerate triangles and open edges).
-    volume += 1e-4
-    verts, faces, _, _ = measure.marching_cubes(volume, level=0.0, spacing=(res, res, res))
-    verts = verts - pad * res
-    verts = _project_to_surface(verts, volume, res, pad)
-    verts = _taubin_smooth(verts, faces, TAUBIN_ITERATIONS)
-    # verts are (row, col, z). Image rows run top to bottom, so y runs down the rows.
-    tris = verts[faces]
-    x = tris[..., 1] - (n / 2) * res
-    y = -(tris[..., 0] - (n / 2) * res)
-    z = tris[..., 2]
-    tris = np.stack([x, y, z], axis=-1).astype(np.float32)
+    T = np.concatenate(tris, axis=0).astype(np.float32)
 
     if mirror:
-        tris[..., 0] *= -1
-        tris = tris[:, ::-1, :]
+        T[..., 0] *= -1
+        T = T[:, ::-1, :]
 
-    # Make sure every triangle faces outward (positive signed volume).
-    signed = np.einsum("ij,ij->i", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum()
-    if signed < 0:
-        tris = tris[:, ::-1, :]
-
-    core.write_binary_stl(out_path, tris, name=os.path.basename(out_path))
+    core.write_binary_stl(out_path, T, name=os.path.basename(out_path))
     return {
-        "triangles": int(len(tris)),
+        "triangles": int(len(T)),
         "target_w": float(target_w),
         "height": float(total_h),
         "resolution_mm": float(res),
-        "holes": int(count),
-        "stabilizers": len(stab_pairs),
+        "holes": int(holes),
+        "stabilizers": len(stab_lines),
     }
+
+
+def _bar_sdf_mm(shape, p, q, half_w_px, res):
+    """Signed distance in mm to the bar from p to q (negative inside)."""
+    rr, cc = np.mgrid[0:shape[0], 0:shape[1]].astype(float)
+    pr, pc = p
+    qr, qc = q
+    dr, dc = qr - pr, qc - pc
+    L2 = dr * dr + dc * dc
+    t = np.clip(((rr - pr) * dr + (cc - pc) * dc) / max(L2, 1e-9), 0.0, 1.0)
+    d = np.sqrt((rr - (pr + t * dr)) ** 2 + (cc - (pc + t * dc)) ** 2)
+    return (d - half_w_px) * res
 
 
 def output_name(design_name, *, target_w):
