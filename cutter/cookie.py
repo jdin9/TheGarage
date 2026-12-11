@@ -429,10 +429,105 @@ def _pair_caps(points_list, limit_mm):
     return pairs
 
 
+def _pixel_heightmap_triangles(H, res):
+    """Closed mesh for a height map (integers in press.UNIT steps, rows = y, cols = x).
+    One quad per pixel, so every edge is shared exactly and the mesh has no gaps."""
+    tris = []
+    rr, cc = np.nonzero(H > 0)
+    z = H[rr, cc].astype(float) * press.UNIT
+    x0, x1 = cc * res, (cc + 1) * res
+    y0, y1 = rr * res, (rr + 1) * res
+    up = np.tile([0.0, 0.0, 1.0], (len(rr), 1))
+    tris.append(press._quads_to_tris(np.stack([x0, y0, z], 1), np.stack([x1, y0, z], 1),
+                                     np.stack([x1, y1, z], 1), np.stack([x0, y1, z], 1), up))
+    zero = np.zeros(len(rr))
+    tris.append(press._quads_to_tris(np.stack([x0, y0, zero], 1), np.stack([x1, y0, zero], 1),
+                                     np.stack([x1, y1, zero], 1), np.stack([x0, y1, zero], 1),
+                                     -up))
+    P = np.pad(H, 1)
+    C = P[1:-1, 1:-1]
+    for B, (dx, dy) in [(P[1:-1, 2:], (1, 0)), (P[1:-1, :-2], (-1, 0)),
+                        (P[2:, 1:-1], (0, 1)), (P[:-2, 1:-1], (0, -1))]:
+        r, c = np.nonzero(C > B)
+        if r.size == 0:
+            continue
+        za = C[r, c].astype(float) * press.UNIT
+        zb = B[r, c].astype(float) * press.UNIT
+        ya, yb = r * res, (r + 1) * res
+        xa, xb = c * res, (c + 1) * res
+        hint = np.tile([float(dx), float(dy), 0.0], (r.size, 1))
+        if dx != 0:
+            x = np.where(dx > 0, xb, xa)
+            quad = [np.stack([x, ya, zb], 1), np.stack([x, yb, zb], 1),
+                    np.stack([x, yb, za], 1), np.stack([x, ya, za], 1)]
+        else:
+            y = np.where(dy > 0, yb, ya)
+            quad = [np.stack([xa, y, zb], 1), np.stack([xb, y, zb], 1),
+                    np.stack([xb, y, za], 1), np.stack([xa, y, za], 1)]
+        tris.append(press._quads_to_tris(*quad, hint))
+    return np.concatenate(tris)
+
+
+def _fill_pinches(mask):
+    """Fill cells so no two cells meet only at a corner. A corner pinch would give an edge
+    shared by four faces, which is not a valid closed surface."""
+    mask = mask.copy()
+    for _ in range(10):
+        a, b = mask[:-1, :-1], mask[:-1, 1:]
+        c, d = mask[1:, :-1], mask[1:, 1:]
+        pinch1 = a & d & ~b & ~c          # diagonal down-right
+        pinch2 = b & c & ~a & ~d          # diagonal down-left
+        if not (pinch1.any() or pinch2.any()):
+            break
+        mask[:-1, :-1] |= pinch2
+        mask[:-1, 1:] |= pinch1
+        mask[1:, :-1] |= pinch1
+        mask[1:, 1:] |= pinch2
+    return mask
+
+
+STAMP_MM = 0.2   # the stamp's pixel size
+
+
+def _stamp_triangles(fill, d_fill, bars, res, n, *, wall, clearance, floor_h, rim_mm,
+                     stamp_h, stab_w):
+    """Stamp that sits inside the cutter: a whole base plate filling the cavity, with a raised
+    inner shape on top. Holes stay open. The base stays below the stabilizer bars and the raised
+    shape is cut around them, so no part touches the cutter or another bar. Returns triangles in
+    mm, base bottom at z = 0 and base top at z = floor_h."""
+    # The stamp is a separate piece, so it is built on a 0.2 mm grid at either quality (this
+    # keeps the file a sensible size). The grid is coarse, so keep a full 0.2 mm of room.
+    step = max(1, int(round(STAMP_MM / res)))
+    res_s = res * step
+    gap = clearance + res_s
+    corridor = np.zeros(fill.shape, dtype=bool)
+    for bar in bars:
+        corridor |= _bar_sdf_mm(fill.shape, bar[0], bar[1], stab_w / (2 * res), res) < gap
+    cavity = d_fill > wall + gap
+    raised_zone = d_fill > wall + gap + rim_mm
+    base = _fill_pinches(cavity[::step, ::step])
+    raised = _fill_pinches((raised_zone & ~corridor)[::step, ::step]) & base
+    floor_u = int(round(floor_h / press.UNIT))
+    top_u = int(round((floor_h + stamp_h) / press.UNIT))
+    H = np.zeros(base.shape, dtype=np.int32)
+    H[base] = floor_u
+    H[raised] = top_u
+    if not (H > 0).any():
+        raise PlateError("The stamp came out empty. Try a larger design or a smaller wall.")
+    tris = _pixel_heightmap_triangles(H[::-1], res_s)
+    tris[..., 0] -= n * res / 2
+    tris[..., 1] -= n * res / 2
+    return tris
+
+
 def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4,
                      blade_h=20.0, bevel_h=6.0, grip_h=5.0, grip_out=3.0,
-                     stab_w=3.0, stab_h=2.0, extra_stabilizers=0, quality="standard", mirror=False):
-    """Write the cookie cutter STL to out_path and return a dict describing it."""
+                     stab_w=3.0, stab_h=2.0, extra_stabilizers=0, quality="standard", mirror=False,
+                     stamp=False, stamp_floor=3.0, stamp_height=1.0, stamp_rim=2.0, clearance=0.25):
+    """Write the cookie cutter STL to out_path and return a dict describing it.
+
+    With stamp=True the file also holds the stamp: a separate piece that sits inside the
+    cutter, its base flush with the blade top. It is written as its own bodies (not joined)."""
     if os.path.splitext(design_path)[1].lower() != ".png":
         raise PlateError("The cookie cutter takes PNG designs for now.")
     res = RESOLUTIONS.get(quality)
@@ -533,6 +628,17 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
             tris.append(_fan(pts, stab_z0, down=True))
             tris.append(_fan(pts, total_h, down=False))
 
+    stamp_count = 0
+    if stamp:
+        bars = [(p, q) for p, q in stab_lines]
+        stamp_tris = _stamp_triangles(fill, d_fill, bars, res, n, wall=wall,
+                                      clearance=clearance, floor_h=stamp_floor,
+                                      rim_mm=stamp_rim, stamp_h=stamp_height, stab_w=stab_w)
+        # Base top sits one clearance below the stabilizer bars (which start at blade_h - stab_h).
+        stamp_tris[..., 2] += blade_h - stab_h - clearance - stamp_floor
+        tris.append(stamp_tris)
+        stamp_count = int(len(stamp_tris))
+
     tris = [t for t in tris if len(t)]
     if not tris:
         raise PlateError("The cutter came out empty.")
@@ -550,6 +656,7 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
         "resolution_mm": float(res),
         "holes": int(holes),
         "stabilizers": len(stab_lines),
+        "stamp_triangles": stamp_count,
     }
 
 

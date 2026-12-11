@@ -182,6 +182,11 @@ def _cutter_options_from_form(form):
         "extra_stabilizers": int(_float(form, "extra_stabilizers", 0)),
         "quality": form.get("quality", "standard"),
         "mirror": _bool(form, "mirror"),
+        "stamp": form.get("make", "cutter") == "both",
+        "stamp_floor": _float(form, "stamp_floor", 3.0),
+        "stamp_height": _float(form, "stamp_height", 1.0),
+        "stamp_rim": _float(form, "stamp_rim", 2.0),
+        "clearance": _float(form, "clearance", 0.25),
     }
 
 

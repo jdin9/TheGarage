@@ -36,15 +36,14 @@
           <label><input type="radio" name="make" value="cutter" checked> Cookie cutter only</label>
           <label><input type="radio" name="make" value="both"> Cookie cutter + stamp</label>
         </div>
-        <p class="hint">The stamp is the same design raised on a plate, to press into the dough
-          inside the cutter. It is built with the plate press settings.</p>
-        <div id="stamp-size" hidden>
-          <div class="segmented">
-            <label><input type="radio" name="plate_size" value="S" checked> S (160 mm)</label>
-            <label><input type="radio" name="plate_size" value="M"> M (200 mm)</label>
-            <label><input type="radio" name="plate_size" value="L"> L (240 mm)</label>
-            <label><input type="radio" name="plate_size" value="XL"> XL (300 mm)</label>
-          </div>
+        <p class="hint">The stamp is a separate piece that sits inside the cutter: a base filling
+          the cutter, with a raised inner shape on top. Holes stay open. Both pieces are in one
+          STL, so they show together in the preview and print as two parts.</p>
+        <div id="stamp-settings" class="grid" hidden>
+          <label>Base thickness <input type="number" name="stamp_floor" value="3" min="0.5" step="0.5"></label>
+          <label>Raised height <input type="number" name="stamp_height" value="1" min="0.2" step="0.1"></label>
+          <label>Rim inside the cutter <input type="number" name="stamp_rim" value="2" min="0.5" step="0.5"></label>
+          <label>Clearance from cutter <input type="number" name="clearance" value="0.25" min="0.1" step="0.05"></label>
         </div>
       </fieldset>
 
@@ -95,8 +94,7 @@
       <div id="viewer" aria-label="3D preview of the cookie cutter"></div>
       <div class="result">
         <p id="stats" class="hint">Choose a design and press Build cutter.</p>
-        <a id="download" class="button" hidden>Download cutter STL</a>
-        <a id="download-stamp" class="button" hidden>Download stamp STL</a>
+        <a id="download" class="button" hidden>Download STL</a>
       </div>
     </section>
   </main>
