@@ -486,34 +486,55 @@ def _fill_pinches(mask):
     return mask
 
 
-STAMP_MM = 0.2   # the stamp's pixel size
+STAMP_MM = 0.2   # the stamp's grid size (mm); the surface is interpolated between grid points
 
 
 def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h):
-    """The stamp: a base plate over the whole design outline, with the design's inner shapes
-    (its holes) raised on top. Built on a 0.2 mm grid. Returns triangles in mm, base bottom at
-    z = 0 and base top at z = floor_h."""
-    step = max(1, int(round(STAMP_MM / res)))
-    res_s = res * step
-    base = _fill_pinches(sil[::step, ::step])
-    raised = _fill_pinches(holes[::step, ::step]) & base
-    floor_u = int(round(floor_h / press.UNIT))
-    top_u = int(round((floor_h + stamp_h) / press.UNIT))
-    H = np.zeros(base.shape, dtype=np.int32)
-    H[base] = floor_u
-    H[raised] = top_u
-    if not (H > 0).any():
+    """The stamp, as a smooth solid: a base plate over the design outline, with the design's
+    inner shapes (its holes) raised on top. Built from smooth distance fields and extracted with
+    marching cubes, so the outline and the top edges are smooth like the cutter's, and the
+    surface is closed with no triangulation of the faces. Returns triangles in mm with the base
+    bottom at z = 0 and the base top at z = floor_h."""
+    spacing = STAMP_MM
+    step = max(1, int(round(spacing / res)))
+    sig = SDF_SMOOTH_MM / res
+    d_sil = ndimage.gaussian_filter(_signed_distance(sil, res), sigma=sig)
+    d_hole = ndimage.gaussian_filter(_signed_distance(holes, res), sigma=sig)
+    # Work on the stamp's own grid (STAMP_MM), with a margin so the surface closes inside it.
+    ys, xs = np.nonzero(sil)
+    m = int(np.ceil(1.0 / res))
+    r0, r1 = max(ys.min() - m, 0), min(ys.max() + m + 1, n)
+    c0, c1 = max(xs.min() - m, 0), min(xs.max() + m + 1, n)
+    A = -d_sil[r0:r1:step, c0:c1:step] * 1.0
+    Ah = -d_hole[r0:r1:step, c0:c1:step] * 1.0
+    # Fields are in mm, negative inside the solid.
+    zs = np.arange(0.0, floor_h + stamp_h + spacing / 2, spacing)
+    top = floor_h + stamp_h
+    Z = zs[None, None, :]
+    base_f = np.maximum(np.maximum(A[:, :, None], -Z), Z - floor_h)
+    raised_f = np.maximum(np.maximum(Ah[:, :, None], floor_h - Z), Z - top)
+    F = np.minimum(base_f, raised_f).astype(np.float32)
+    del base_f, raised_f
+    if not (F < 0).any():
         raise PlateError("The stamp came out empty. Check the design has a solid shape.")
-    tris = _pixel_heightmap_triangles(H[::-1], res_s)
-    tris[..., 0] -= n * res / 2
-    tris[..., 1] -= n * res / 2
+    verts, faces, _, _ = measure.marching_cubes(F, level=-1e-4,
+                                                spacing=(spacing, spacing, spacing))
+    rows, cols, z = verts[:, 0], verts[:, 1], verts[:, 2]
+    x = (c0 * res + cols) - n * res / 2
+    y = n * res / 2 - (r0 * res + rows)
+    pts = np.stack([x, y, z], axis=1)
+    tris = pts[faces]
+    # Make the normals point outward (negative inside the solid means positive volume).
+    vol = np.einsum("ij,ij->i", tris[:, 0], np.cross(tris[:, 1], tris[:, 2])).sum()
+    if vol < 0:
+        tris = tris[:, ::-1, :]
     return tris
 
 
 def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4,
                      blade_h=20.0, bevel_h=6.0, grip_h=5.0, grip_out=3.0,
                      stab_w=3.0, stab_h=2.0, extra_stabilizers=0, quality="standard", mirror=False,
-                     stamp=False, stamp_floor=3.0, stamp_height=1.0, clearance=0.25):
+                     stamp=False, stamp_floor=3.0, stamp_height=2.0, clearance=0.25):
     """Write the cookie cutter STL to out_path and return a dict describing it.
 
     With stamp=True the design becomes a stamp (its outline is the base, its inner shapes are
