@@ -523,29 +523,25 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
     H[raised] = floor_thickness + stamp_height
 
     # Logo and label. Positions are in image pixels; image rows run top to bottom.
-    # With a design (stamp holes), the logo and website go in the border. Without one,
-    # they go in the centre of the base.
+    # The website always goes in the border. The logo only goes on the base when there is
+    # no raised stamp (a flat plate, or a design without holes).
     show_label = text_on and bool(text_string)
-    # A flat plate (no raised stamp) puts the logo back on the base, as with no design.
-    has_design = float(holes.sum()) * res * res >= MIN_STAMP_AREA_MM2 and stamp_height > 0
+    has_holes = float(holes.sum()) * res * res >= MIN_STAMP_AREA_MM2
+    has_design = has_holes and stamp_height > 0
     logo_depth = np.zeros((n, n), dtype=np.float32)
     label_depth = np.zeros((n, n), dtype=np.float32)
     placement = "center"
     border_label = None
 
     if logo_on or show_label:
-        if has_design:
-            # A design (stamp holes) means no logo. The website goes in the border.
+        if True:  # every plate has a border, so the website always goes there
             free = outer_mask & ~_dilate(sil, clearance / res)     # the border ring
             start_mm = min(MAX_BORDER_LABEL_MM, border * BORDER_TEXT_FRACTION)
             border_label = (_aligned_label_in_border(free, sil, outer_mask, res,
                                                   text_string, start_mm / res, clearance)
                             if show_label else None)
-            label_px, centre_label = None, None
-            num_px = None
-            centre_num = None
             placement = "border"
-        else:
+        if not has_design:
             ys, xs = np.nonzero(sil)
             cx_px, cy_px = xs.mean(), ys.mean()            # balance point of the shape
             num_px = logo_scale * REFERENCE_OUTER / res
