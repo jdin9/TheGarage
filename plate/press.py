@@ -483,7 +483,7 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
                     logo_word_depth=0.6, logo_x=0.0, logo_y=0.0, logo_preview=False,
                     text_on=True, text_string="4pottery.ca", text_depth=0.5,
                     label_y_ratio=-0.65, label_size_ratio=0.1, label_x=0.0,
-                    resolution=0.1, mirror=False):
+                    resolution=0.1, mirror=False, stamp_invert=False):
     """Write the plate STL to out_path and return a dict describing it."""
     if plate_size not in SIZES:
         raise PlateError("Plate size must be XL, L, M or S.")
@@ -517,7 +517,10 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
 
     H = np.zeros((n, n), dtype=np.float32)
     H[sil | border_mask] = floor_thickness
-    H[holes] = floor_thickness + stamp_height              # holes become the raised stamp
+    # Normal: the holes are raised. Inverse: the solid parts of the design are raised and the
+    # holes stay at the floor height.
+    raised = fill if stamp_invert else holes
+    H[raised] = floor_thickness + stamp_height
 
     # Logo and label. Positions are in image pixels; image rows run top to bottom.
     # With a design (stamp holes), the logo and website go in the border. Without one,
@@ -593,6 +596,7 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
     }
 
 
-def output_name(design_name, *, plate_size):
+def output_name(design_name, *, plate_size, stamp_invert=False):
     base = os.path.splitext(os.path.basename(design_name))[0]
-    return f"{base}_plate_{plate_size}.stl"
+    extra = "_inverse" if stamp_invert else ""
+    return f"{base}_plate_{plate_size}{extra}.stl"

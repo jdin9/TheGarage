@@ -114,6 +114,7 @@ def _plate_options_from_form(form):
         "corner_radius": _float(form, "corner_radius", 5.0),
         "stamp_height": _float(form, "stamp_height", 1.0),
         "logo_on": _bool(form, "logo_on"),
+        "stamp_invert": _bool(form, "stamp_invert"),
         "logo_scale": _float(form, "logo_scale", 0.2),
         "logo_number_depth": 0.4,
         "logo_word_depth": 0.6,
@@ -161,7 +162,8 @@ def render_plate():
     except Exception as exc:
         return jsonify(error=f"Could not build the plate: {exc}"), 500
 
-    name = plate_output_name(upload.filename, plate_size=options["plate_size"])
+    name = plate_output_name(upload.filename, plate_size=options["plate_size"],
+                             stamp_invert=options["stamp_invert"])
     response = send_file(out_path, mimetype="model/stl", as_attachment=True, download_name=name)
     response.headers["X-Plate-Stats"] = json.dumps(stats)
     response.headers["Access-Control-Expose-Headers"] = "X-Plate-Stats"
