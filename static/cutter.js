@@ -1,4 +1,5 @@
 import { createViewer } from "./viewer.js";
+import { startProgress, timingKey } from "./progress.js";
 
 const form = document.getElementById("controls");
 const statusEl = document.getElementById("status");
@@ -20,11 +21,6 @@ const button = document.getElementById("build");
 
 const viewer = createViewer(document.getElementById("viewer"));
 
-function setStatus(message, isError = false) {
-  statusEl.textContent = message;
-  statusEl.classList.toggle("error", isError);
-}
-
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -37,9 +33,10 @@ form.addEventListener("submit", async (event) => {
   const wantStamp = body.get("make") === "both";
 
   button.disabled = true;
-  setStatus(wantStamp
-    ? "Building cutter and stamp... standard detail can take a little while."
-    : "Building cutter... standard detail can take a little while.");
+  const run = startProgress(statusEl, {
+    key: timingKey("cutter", body),
+    fallback: wantStamp ? 25 : 12,
+  });
   downloadLink.hidden = true;
 
   try {
@@ -64,9 +61,9 @@ form.addEventListener("submit", async (event) => {
       `${stats.holes} hole(s), ${stats.stabilizers} stabilizer(s). ` +
       `${Number(stats.triangles).toLocaleString()} triangles.` +
       (wantStamp ? " The stamp is included as a separate piece in the same file." : "");
-    setStatus("Done.");
+    run.finish("Done.");
   } catch (error) {
-    setStatus(error.message, true);
+    run.fail(error.message);
   } finally {
     button.disabled = false;
   }

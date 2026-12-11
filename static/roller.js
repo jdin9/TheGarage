@@ -1,4 +1,5 @@
 import { createViewer } from "./viewer.js";
+import { startProgress, timingKey } from "./progress.js";
 
 const form = document.getElementById("controls");
 const partSelect = document.getElementById("part");
@@ -21,11 +22,6 @@ function syncPartVisibility() {
 form.elements["fit"].forEach((input) => input.addEventListener("change", syncPartVisibility));
 syncPartVisibility();
 
-function setStatus(message, isError = false) {
-  statusEl.textContent = message;
-  statusEl.classList.toggle("error", isError);
-}
-
 // ---- building --------------------------------------------------------------
 
 form.addEventListener("submit", async (event) => {
@@ -35,7 +31,7 @@ form.addEventListener("submit", async (event) => {
   if (!body.get("mirror")) body.set("mirror", "");
 
   button.disabled = true;
-  setStatus("Building roller...");
+  const run = startProgress(statusEl, { key: timingKey("roller", body), fallback: 25 });
   downloadLink.hidden = true;
 
   try {
@@ -62,9 +58,9 @@ form.addEventListener("submit", async (event) => {
     statsEl.textContent =
       `${stats.length_mm} mm long, ${stats.diameter_mm} mm across, ${stats.mode}, ${fitText}. ` +
       `${Number(stats.triangles).toLocaleString()} triangles.`;
-    setStatus("Done.");
+    run.finish("Done.");
   } catch (error) {
-    setStatus(error.message, true);
+    run.fail(error.message);
   } finally {
     button.disabled = false;
   }

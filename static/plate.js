@@ -1,4 +1,5 @@
 import { createViewer } from "./viewer.js";
+import { startProgress, timingKey } from "./progress.js";
 
 const form = document.getElementById("controls");
 const statusEl = document.getElementById("status");
@@ -7,11 +8,6 @@ const downloadLink = document.getElementById("download");
 const button = document.getElementById("build");
 
 const viewer = createViewer(document.getElementById("viewer"));
-
-function setStatus(message, isError = false) {
-  statusEl.textContent = message;
-  statusEl.classList.toggle("error", isError);
-}
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -25,7 +21,7 @@ form.addEventListener("submit", async (event) => {
   if (!body.get("resolution")) body.set("resolution", "0.1");
 
   button.disabled = true;
-  setStatus("Building plate... large plates can take a little while.");
+  const run = startProgress(statusEl, { key: timingKey("plate", body), fallback: 20 });
   downloadLink.hidden = true;
 
   try {
@@ -52,9 +48,9 @@ form.addEventListener("submit", async (event) => {
       `${stats.plate_size} plate, ${stats.outer_mm} mm square footprint. ` +
       `Stamp area ${stats.stamp_area_mm2} mm². ` +
       `${Number(stats.triangles).toLocaleString()} triangles.`;
-    setStatus("Done.");
+    run.finish("Done.");
   } catch (error) {
-    setStatus(error.message, true);
+    run.fail(error.message);
   } finally {
     button.disabled = false;
   }

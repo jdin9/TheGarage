@@ -1,4 +1,5 @@
 import { createViewer } from "./viewer.js";
+import { startProgress, timingKey } from "./progress.js";
 
 const UPLOAD_CHOICE = "__upload__";
 const form = document.getElementById("controls");
@@ -25,11 +26,6 @@ function downloadName(response, fallback) {
 
 const viewer = createViewer(document.getElementById("viewer"));
 
-function setStatus(message, isError = false) {
-  statusEl.textContent = message;
-  statusEl.classList.toggle("error", isError);
-}
-
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
@@ -42,7 +38,7 @@ form.addEventListener("submit", async (event) => {
   if (!body.get("view")) body.set("view", "Print plate");
 
   button.disabled = true;
-  setStatus("Building the stamps... standard detail can take a little while.");
+  const run = startProgress(statusEl, { key: timingKey("stamps", body), fallback: 15 });
   downloadLink.hidden = true;
 
   try {
@@ -68,9 +64,9 @@ form.addEventListener("submit", async (event) => {
       `${stats.blocks} block(s) in ${stats.font}, ${stats.size_mm} mm letters, ` +
       `${stats.block_height_mm} mm tall. ` +
       `${Number(stats.triangles).toLocaleString()} triangles.` + skipped;
-    setStatus("Done.");
+    run.finish("Done.");
   } catch (error) {
-    setStatus(error.message, true);
+    run.fail(error.message);
   } finally {
     button.disabled = false;
   }
