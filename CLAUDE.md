@@ -66,6 +66,8 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
   runs from the outer wall, through the dough, across the hole, and out the other side. Only lines
   that stay inside the design with their full width are accepted.
 - `extra_stabilizers` (0 to 2) adds bars across the widest part, for designs without holes.
+- "Cookie cutter + stamp" on cutter.html builds the cutter (`/api/cutter`) and the plate press
+  stamp (`/api/plate`) from the same design, in parallel. The stamp is the plate press output.
 - PNG designs only for now. The 2D shape is sampled at 0.2 mm (quick) or 0.1 mm (standard) per
   pixel. Edges thinner than about 0.3 mm don't hold a clean edge, so `edge` must be at least 0.3.
 
