@@ -539,7 +539,8 @@ def _stamp_triangles(sil, holes, res, n, *, floor_h, stamp_h):
 def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4,
                      blade_h=20.0, bevel_h=6.0, grip_h=5.0, grip_out=3.0,
                      stab_w=3.0, stab_h=2.0, extra_stabilizers=0, quality="standard", mirror=False,
-                     stamp=False, stamp_floor=3.0, stamp_height=2.0, clearance=0.25):
+                     stamp=False, stamp_floor=3.0, stamp_height=2.0, clearance=0.25,
+                     stamp_invert=False):
     """Write the cookie cutter STL to out_path and return a dict describing it.
 
     With stamp=True the design becomes a stamp (its outline is the base, its inner shapes are
@@ -659,7 +660,12 @@ def build_cutter_stl(design_path, out_path, *, target_w=80.0, wall=1.2, edge=0.4
 
     stamp_count = 0
     if stamp:
-        stamp_tris = _stamp_triangles(stamp_sil, stamp_holes, res, n,
+        # Normal: the holes are raised. Inverse: the solid parts of the design are raised and
+        # the holes stay at the base height.
+        raised = (stamp_sil & ~stamp_holes) if stamp_invert else stamp_holes
+        if not raised.any():
+            raise PlateError("Nothing to raise on the stamp. Try the normal stamp instead.")
+        stamp_tris = _stamp_triangles(stamp_sil, raised, res, n,
                                       floor_h=stamp_floor, stamp_h=stamp_height)
         stamp_tris[..., 2] += blade_h - stamp_floor
         tris.append(stamp_tris)
@@ -698,6 +704,9 @@ def _bar_sdf_mm(shape, p, q, half_w_px, res):
     return (d - half_w_px) * res
 
 
-def output_name(design_name, *, target_w):
+def output_name(design_name, *, target_w, stamp=False, stamp_invert=False):
     base = os.path.splitext(os.path.basename(design_name))[0] or "design"
-    return f"{base}_cutter_{int(round(target_w))}mm.stl"
+    extra = ""
+    if stamp:
+        extra = "_stamp_inverse" if stamp_invert else "_stamp"
+    return f"{base}_cutter_{int(round(target_w))}mm{extra}.stl"

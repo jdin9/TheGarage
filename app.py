@@ -186,6 +186,7 @@ def _cutter_options_from_form(form):
         "stamp_floor": _float(form, "stamp_floor", 3.0),
         "stamp_height": _float(form, "stamp_height", 2.0),
         "clearance": _float(form, "clearance", 0.25),
+        "stamp_invert": _bool(form, "stamp_invert"),
     }
 
 
@@ -222,7 +223,8 @@ def render_cutter():
     except Exception as exc:
         return jsonify(error=f"Could not build the cutter: {exc}"), 500
 
-    name = cutter_output_name(upload.filename, target_w=options["target_w"])
+    name = cutter_output_name(upload.filename, target_w=options["target_w"],
+                              stamp=options["stamp"], stamp_invert=options["stamp_invert"])
     response = send_file(out_path, mimetype="model/stl", as_attachment=True, download_name=name)
     response.headers["X-Cutter-Stats"] = json.dumps(stats)
     response.headers["Access-Control-Expose-Headers"] = "X-Cutter-Stats"

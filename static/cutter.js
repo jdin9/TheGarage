@@ -31,6 +31,7 @@ form.addEventListener("submit", async (event) => {
   // Unticked checkboxes are left out of FormData, so send them explicitly.
   const body = new FormData(form);
   if (!body.get("mirror")) body.set("mirror", "");
+  if (!body.get("stamp_invert")) body.set("stamp_invert", "");
   if (!body.get("quality")) body.set("quality", "standard");
 
   const wantStamp = body.get("make") === "both";
