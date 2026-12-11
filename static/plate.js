@@ -18,7 +18,7 @@ form.addEventListener("submit", async (event) => {
 
   // Checkboxes that are unticked are left out of FormData, so send them explicitly.
   const body = new FormData(form);
-  for (const name of ["logo_on", "logo_preview", "text_on", "mirror", "stamp_invert"]) {
+  for (const name of ["logo_on", "logo_preview", "text_on", "mirror", "stamp_invert", "no_stamp"]) {
     if (!body.get(name)) body.set(name, "");
   }
   if (!body.get("plate_size")) body.set("plate_size", "S");

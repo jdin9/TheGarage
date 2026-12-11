@@ -596,7 +596,7 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
     }
 
 
-def output_name(design_name, *, plate_size, stamp_invert=False):
+def output_name(design_name, *, plate_size, stamp_invert=False, flat=False):
     base = os.path.splitext(os.path.basename(design_name))[0]
-    extra = "_inverse" if stamp_invert else ""
+    extra = "_flat" if flat else ("_inverse" if stamp_invert else "")
     return f"{base}_plate_{plate_size}{extra}.stl"
