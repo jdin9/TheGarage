@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { STLLoader } from "three/addons/loaders/STLLoader.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
 
 // Shows an STL file in the given container. Returns { show(url) }.
 export function createViewer(container) {
@@ -45,6 +46,10 @@ export function createViewer(container) {
 
   function show(url) {
     loader.load(url, (geometry) => {
+      // Merge shared corners so the shading is smooth, not one flat facet per triangle.
+      // The STL file itself is unchanged.
+      geometry.deleteAttribute("normal");
+      geometry = mergeVertices(geometry, 1e-4);
       geometry.computeVertexNormals();
       geometry.center();
 
