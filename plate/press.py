@@ -526,7 +526,8 @@ def build_plate_stl(design_path, out_path, *, plate_size="S", border_width=None,
     # With a design (stamp holes), the logo and website go in the border. Without one,
     # they go in the centre of the base.
     show_label = text_on and bool(text_string)
-    has_design = float(holes.sum()) * res * res >= MIN_STAMP_AREA_MM2
+    # A flat plate (no raised stamp) puts the logo back on the base, as with no design.
+    has_design = float(holes.sum()) * res * res >= MIN_STAMP_AREA_MM2 and stamp_height > 0
     logo_depth = np.zeros((n, n), dtype=np.float32)
     label_depth = np.zeros((n, n), dtype=np.float32)
     placement = "center"
