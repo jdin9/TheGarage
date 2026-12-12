@@ -21,6 +21,7 @@ unless it's on Railway, where it refuses to run open.
 import json
 import logging
 import os
+import re
 import secrets
 import time
 import urllib.error
@@ -31,7 +32,8 @@ from html import escape
 
 from flask import Blueprint, jsonify, redirect, request, session
 
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+# Just the project's address (https://xxxx.supabase.co); an API path pasted on the end is ignored.
+SUPABASE_URL = re.sub(r"/(rest|auth)/v1$", "", os.environ.get("SUPABASE_URL", "").strip().rstrip("/"))
 SECRET = os.environ.get("SUPABASE_SECRET_KEY", "")
 MUDROOM_URL = os.environ.get("MUDROOM_URL", "https://mudroom.4pottery.ca").rstrip("/")
 OPEN_TO = os.environ.get("GARAGE_OPEN_TO", "admins")
