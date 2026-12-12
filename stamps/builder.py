@@ -22,7 +22,41 @@ from stamps.fonts import FontError
 
 SDF_SMOOTH_MM = 0.12        # smoothing of the letter and logo edges
 DZ = 0.25                   # z step of the grid (the walls are plain, so a coarse z is enough)
-QUALITY_MM = {"quick": 0.2, "standard": 0.1}   # x and y grid step (mm)
+QUALITY_MM = {"quick": 0.2, "standard": 0.1}   # x and y grid step (mm), for letters up to 10 mm
+DETAIL_FROM_MM = 10.0       # bigger letters get a proportionally bigger step (same detail per letter)
+
+
+def grid_step(quality, size):
+    """The x and y grid step. Above 10 mm it grows with the letter, so a 30 mm alphabet keeps the
+    detail of a 10 mm one instead of making a multi-gigabyte file. Flat faces, the tab and its
+    clearance stay exact at any step (marching cubes on an exact distance field)."""
+    return QUALITY_MM[quality] * max(1.0, size / DETAIL_FROM_MM)
+
+
+class _StlWriter:
+    """Writes a binary STL a piece at a time, so only one block is held in memory."""
+
+    def __init__(self, path, name):
+        self.f = open(path, "wb")
+        self.f.write(name.encode("ascii", "replace")[:80].ljust(80, b" "))
+        self.f.write(b"\0\0\0\0")  # triangle count, filled in at the end
+        self.count = 0
+
+    def add(self, tris):
+        tris = np.asarray(tris, dtype=np.float32)
+        n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+        length = np.linalg.norm(n, axis=1, keepdims=True)
+        length[length == 0] = 1.0
+        data = np.zeros(len(tris), dtype=[("n", "<f4", (3,)), ("v", "<f4", (3, 3)), ("a", "<u2")])
+        data["n"] = n / length
+        data["v"] = tris
+        self.f.write(data.tobytes())
+        self.count += len(tris)
+
+    def close(self):
+        self.f.seek(80)
+        self.f.write(np.uint32(self.count).tobytes())
+        self.f.close()
 R = 4.0                     # letter relief beyond the dome apex (mm)
 OVL = 0.5                   # how far a tab overlaps into its block (mm)
 ENGRAVE = 0.4               # depth of the top label (mm)
@@ -293,8 +327,8 @@ def build_stamps_stl(out_path, *, font, letter_set="Custom", custom_text="", let
     """Write the letter stamp blocks to out_path and return a dict describing them."""
     if quality not in QUALITY_MM:
         raise StampError("Quality must be quick or standard.")
-    if not 3.0 <= size <= 15.0:
-        raise StampError("Letter height must be between 3 and 15 mm.")
+    if not 3.0 <= size <= 30.0:
+        raise StampError("Letter height must be between 3 and 30 mm.")
     if not 8 <= dome_steps <= 48:
         raise StampError("Dome steps must be between 8 and 48.")
     if view not in ("Print plate", "Assembled"):
@@ -319,11 +353,11 @@ def build_stamps_stl(out_path, *, font, letter_set="Custom", custom_text="", let
 
     dims = Dims(font, size, letter_gap, gap, end_gap, chamfer, tab_slope)
     widths = [block_width(dims, g) for g in glyphs]
-    grid = Grid(dims, max(widths), QUALITY_MM[quality])
+    grid = Grid(dims, max(widths), grid_step(quality, size))
     spots, pitch = _layout(dims, widths, view, plate_width, spacing)
     opts = {"dome_steps": dome_steps, "top_label": top_label, "side_logo": side_logo}
 
-    pieces = []
+    out = _StlWriter(out_path, "stamps")
     for g, (cx, cy) in zip(glyphs, spots):
         F = _block_field(dims, g, grid, font, opts)
         if not (F < 0).any():
@@ -343,14 +377,13 @@ def build_stamps_stl(out_path, *, font, letter_set="Custom", custom_text="", let
                              dims.Z_TOP - tris[..., 2]], axis=-1)
         else:
             tris = np.stack([tris[..., 0] + cx, tris[..., 1], tris[..., 2]], axis=-1)
-        pieces.append(tris.astype(np.float32))
-
-    T = np.concatenate(pieces, axis=0)
-    core.write_binary_stl(out_path, T, name="stamps")
+        out.add(tris)
+        del tris, pts, verts, faces
+    out.close()
     return {
         "blocks": len(glyphs),
         "skipped": skipped,
-        "triangles": int(len(T)),
+        "triangles": int(out.count),
         "font": font.name,
         "size_mm": float(size),
         "block_depth_mm": float(dims.D),

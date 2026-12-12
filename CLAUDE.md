@@ -127,6 +127,11 @@ print. The roller is 40 mm across, with a hollow core. The design wraps once aro
 - Plate press mesher: rectangles are fan-triangulated from their centres, edges are split at
   shared corners, and checkerboard or three-height corners are levelled (`_remove_pinches`,
   at most one pixel). Closed on all tested plates.
+- Interlocking alphabet stamps: letter height 3 to 30 mm. Above 10 mm the grid step grows with the
+  letter (`grid_step`: same detail per letter), otherwise a 30 mm alphabet was 1.9 GB and 7.6 GB of
+  memory. Blocks are written to the STL one at a time (`_StlWriter`). Measured: 30 mm A to Z is
+  433 MB standard / 193 MB quick, about 20 s, under 1 GB of memory. Railway needs about 2 GB of
+  memory for this (the trial's 0.5 GB gave 502s).
 - Interlocking alphabet stamps: built and on the home page. Uploaded fonts are traced with PIL and
   scikit-image, so the font must be a .ttf or .otf of at most 10 MB. Font licences are the
   user's responsibility (the page says so). Standard blocks are about 6 MB each.
